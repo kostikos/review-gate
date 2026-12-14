@@ -18,8 +18,9 @@ HEAD = "a" * 40
 class GitHub:
     """A small GitHub that remembers comments and returns them in pages of one."""
 
-    def __init__(self, login: str | None = "reviewer") -> None:
+    def __init__(self, login: str | None = "reviewer", bot: str = "github-actions[bot]") -> None:
         self.login = login
+        self.bot = bot
         self.summaries: list[dict[str, Any]] = []
         self.comments: list[dict[str, Any]] = []
         self.reviews: list[dict[str, Any]] = []
@@ -28,7 +29,7 @@ class GitHub:
         path = request.url.path
         if path == "/user":
             return httpx.Response(200, json={"login": self.login}) if self.login else httpx.Response(403, json={})
-        author = {"login": self.login or "github-actions[bot]"}
+        author = {"login": self.login or self.bot}
         if request.method == "GET":
             return self._page(request, self.comments if "/pulls/" in path else self.summaries)
         body = json.loads(request.content)
@@ -91,6 +92,16 @@ def test_the_token_of_a_workflow_acts_as_the_bot() -> None:
     assert publish(github, finding()) == 0
 
 
+def test_the_token_of_another_app_finds_its_comments() -> None:
+    github = GitHub(login=None, bot="reviews[bot]")
+    for expected in (1, 0):
+        client = httpx.Client(base_url="https://api.example", transport=httpx.MockTransport(github))
+        review = Review(findings=[finding()])
+        pull = PullRequest("me/shop", 7, client, "reviews[bot]")
+        assert pull.publish(review, decide(review, Config()), HEAD) == expected
+    assert len(github.summaries) == 1
+
+
 def test_errors_are_not_swallowed() -> None:
     client = httpx.Client(
         base_url="https://api.example", transport=httpx.MockTransport(lambda _: httpx.Response(500, json={}))
@@ -100,5 +111,6 @@ def test_errors_are_not_swallowed() -> None:
 
 
 def test_connect() -> None:
-    pull = PullRequest.connect("me/shop", 7, "some-token")
+    pull = PullRequest.connect("me/shop", 7, "some-token", "reviews[bot]")
     assert pull.client.headers["authorization"] == "Bearer some-token"
+    assert pull.app == "reviews[bot]"

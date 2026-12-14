@@ -42,8 +42,12 @@ def check(arguments: argparse.Namespace) -> int:
         with Path(path).open("a", encoding="utf-8") as file:
             file.write(text + "\n")
     if arguments.pull_request:
-        pull = PullRequest.connect(arguments.repository, arguments.pull_request, os.environ["GITHUB_TOKEN"])
-        print(f"\n{pull.publish(result, decision, head)} new comments on pull request {arguments.pull_request}")
+        number, token = arguments.pull_request, os.environ["GITHUB_TOKEN"]
+        pull = PullRequest.connect(arguments.repository, number, token, arguments.comment_author)
+        try:
+            print(f"\n{pull.publish(result, decision, head)} new comments on pull request {number}")
+        except httpx.HTTPError as exc:  # the decision stands, whether or not somebody can read it there
+            print(f"::warning title=review-gate::No comments on the pull request. {' '.join(str(exc).split())}")
     return PASSED if decision.may_merge else BLOCKED
 
 
@@ -51,6 +55,8 @@ def evaluate(arguments: argparse.Namespace) -> int:
     model = make_model(arguments.backend, arguments.model, "medium")
     if model is None:
         raise SystemExit("The evals need a model: set ANTHROPIC_API_KEY or use --backend claude-code.")
+    if arguments.only and arguments.only not in {case.id for case in runner.load()}:
+        raise SystemExit(f"There is no case {arguments.only!r}.")
     scores = runner.run(model, arguments.only, arguments.repeat)
     print(runner.table(scores))
     return PASSED if all(score.passed for score in scores) else BLOCKED
@@ -68,6 +74,7 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--model", help="instead of the model in the settings")
     one.add_argument("--pull-request", type=int, help="also comment there; needs GITHUB_TOKEN")
     one.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY"), help="owner/name")
+    one.add_argument("--comment-author", default="github-actions[bot]", help="login of the app behind the token")
     one.set_defaults(run=check)
 
     two = commands.add_parser("eval", help="measure the reviewers on changes with known mistakes")
@@ -88,6 +95,4 @@ def main() -> None:
         sys.exit(arguments.run(arguments))
     except (diff.GitError, config.ConfigError) as exc:
         print(f"review-gate: {exc}", file=sys.stderr)
-    except httpx.HTTPError as exc:
-        print(f"review-gate: GitHub did not accept the review: {exc}", file=sys.stderr)
     sys.exit(FAILED)

@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from reviewgate import cli, review
@@ -55,6 +56,13 @@ def test_a_leaked_token_blocks_and_is_not_printed(
     assert FAKE_TOKEN not in capsys.readouterr().out
 
 
+def test_a_change_cannot_switch_the_review_off(
+    monkeypatch: pytest.MonkeyPatch, change: list[str], repository: Repository
+) -> None:
+    repository.commit({".review-gate.toml": 'ignore = ["*"]\n', "deploy.sh": f"export TOKEN={FAKE_TOKEN}\n"})
+    assert start(monkeypatch, *change, "--backend", "none") == 1
+
+
 def test_output_for_github_actions(
     monkeypatch: pytest.MonkeyPatch, change: list[str], capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
@@ -83,6 +91,23 @@ def test_publishing(monkeypatch: pytest.MonkeyPatch, change: list[str], reposito
     assert head == git(repository.path, "rev-parse", "HEAD").strip()
 
 
+def test_the_decision_stands_without_comments(
+    monkeypatch: pytest.MonkeyPatch, change: list[str], capsys: pytest.CaptureFixture[str], repository: Repository
+) -> None:
+    """The token for a change from a fork may only read."""
+
+    def refuse(*_: Any) -> int:
+        raise httpx.HTTPError("403\nForbidden")
+
+    monkeypatch.setattr(PullRequest, "publish", refuse)
+    monkeypatch.setenv("GITHUB_TOKEN", "some-token")
+    target = [*change, "--pull-request", "7", "--repository", "me/shop", "--backend", "none"]
+    assert start(monkeypatch, *target) == 0
+    assert "No comments on the pull request. 403 Forbidden" in capsys.readouterr().out
+    repository.commit({"deploy.sh": f"export TOKEN={FAKE_TOKEN}\n"})
+    assert start(monkeypatch, *target) == 1
+
+
 def test_choice_of_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cli.make_model("auto", "m", "low") is None
     assert isinstance(cli.make_model("claude-code", "m", "low"), ClaudeCode)
@@ -95,6 +120,21 @@ def test_eval_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFix
     assert start(monkeypatch, "eval", "--only", "clean-docs") == 0
     assert start(monkeypatch, "eval", "--only", "sql-injection") == 1
     assert "mistakes found and blocked: 0/1" in capsys.readouterr().out
+
+
+def test_an_unknown_case_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["review-gate", "eval", "--backend", "claude-code", "--only", "typo"])
+    with pytest.raises(SystemExit, match="no case 'typo'"):
+        cli.main()
+
+
+def test_a_false_alarm_fails_the_case() -> None:
+    case = next(case for case in runner.load() if case.id == "clean-docs")
+    alarm = reported("You need Docker 24 or newer.", path=case.path)
+    files = runner.changed_files(case)
+    blocked = review.run(files, Config(), Scripted(correctness=[alarm], doubt=[verdict(1)]))
+    assert not runner.judge(case, blocked).passed
+    assert runner.judge(case, review.run(files, Config(), Scripted())).passed
 
 
 def test_cases_are_consistent() -> None:

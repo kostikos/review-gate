@@ -22,11 +22,13 @@ class PullRequest:
     repository: str
     number: int
     client: httpx.Client
+    app: str = "github-actions[bot]"
 
     @classmethod
-    def connect(cls, repository: str, number: int, token: str, api: str = "https://api.github.com") -> PullRequest:
+    def connect(cls, repository: str, number: int, token: str, app: str) -> PullRequest:
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
-        return cls(repository, number, httpx.Client(base_url=api, headers=headers, timeout=30))
+        client = httpx.Client(base_url="https://api.github.com", headers=headers, timeout=30)
+        return cls(repository, number, client, app)
 
     def publish(self, review: Review, decision: Decision, head: str) -> int:
         """Returns the number of new comments. Running it again for the same change adds none."""
@@ -57,8 +59,8 @@ class PullRequest:
     def _login(self) -> str:
         """Who the token belongs to. Marks in comments of other people do not count: they could hide a finding."""
         response = self.client.get("/user")
-        # The token of a workflow may not ask, and always acts as this bot.
-        return "github-actions[bot]" if response.status_code == 403 else str(_checked(response)["login"])
+        # The token of an app, such as that of a workflow, may not ask.
+        return self.app if response.status_code == 403 else str(_checked(response)["login"])
 
     def _update_summary(self, me: str, body: str) -> None:
         issue = f"/repos/{self.repository}/issues"

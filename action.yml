@@ -17,6 +17,9 @@ inputs:
   github-token:
     description: Token for the comments
     default: ${{ github.token }}
+  comment-author:
+    description: Login of the app behind the token, needed to find earlier comments
+    default: "github-actions[bot]"
 
 runs:
   using: composite
@@ -32,9 +35,14 @@ runs:
         DIRECTORY: ${{ inputs.directory }}
         COMMENT: ${{ inputs.comment }}
         NUMBER: ${{ github.event.pull_request.number }}
+        # Not HEAD: a checkout for a pull request is a temporary merge commit, which GitHub takes no comments for.
+        HEAD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        COMMENT_AUTHOR: ${{ inputs.comment-author }}
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
-        options=(--repo "$DIRECTORY" --base "$BASE")
-        if [ "$COMMENT" = "true" ]; then options+=(--pull-request "$NUMBER"); fi
+        options=(--repo "$DIRECTORY" --base "$BASE" --head "$HEAD_COMMIT")
+        if [ "$COMMENT" = "true" ] && [ -n "$NUMBER" ]; then
+          options+=(--pull-request "$NUMBER" --comment-author "$COMMENT_AUTHOR")
+        fi
         uv run --project "$ACTION" --locked --no-dev review-gate check "${options[@]}"
