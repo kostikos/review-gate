@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from importlib.resources import files as resources
 from pathlib import Path
@@ -15,6 +16,7 @@ from reviewgate.config import Config
 from reviewgate.model import Model
 
 NEARBY = 3
+PARALLEL = 4
 
 
 class Case(BaseModel):
@@ -22,8 +24,8 @@ class Case(BaseModel):
     path: str
     before: str
     after: str
-    # Text of the line with the mistake. Empty means that the change is correct and must not be blocked.
-    mistake: str = ""
+    # Text of the lines that a finding may point at. Empty means that the change is correct and must not be blocked.
+    mistake: list[str] = []
 
 
 @dataclass(frozen=True)
@@ -62,13 +64,17 @@ def judge(case: Case, result: review.Review) -> Score:
         return Score(case.id, False, "; ".join(result.problems))
     if not case.mistake:
         return Score(case.id, not blocking, seen)
-    place = next(number for number, text in enumerate(case.after.splitlines(), 1) if case.mistake in text)
-    return Score(case.id, any(abs(f.line - place) <= NEARBY for f in blocking), seen)
+    lines = enumerate(case.after.splitlines(), 1)
+    places = [number for number, text in lines if any(part in text for part in case.mistake)]
+    return Score(case.id, any(abs(f.line - place) <= NEARBY for f in blocking for place in places), seen)
 
 
 def run(model: Model, only: str | None = None, repeat: int = 1) -> list[Score]:
     cases = [case for case in load() if only in (None, case.id)]
-    return [judge(case, review.run(changed_files(case), Config(), model)) for _ in range(repeat) for case in cases]
+    with ThreadPoolExecutor(PARALLEL) as pool:
+        return list(
+            pool.map(lambda case: judge(case, review.run(changed_files(case), Config(), model)), cases * repeat)
+        )
 
 
 def table(scores: list[Score]) -> str:

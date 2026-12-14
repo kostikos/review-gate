@@ -148,7 +148,7 @@ def test_cases_are_consistent() -> None:
     cases = runner.load()
     assert len({case.id for case in cases}) == len(cases)
     for case in cases:
-        assert case.after.count(case.mistake) == 1 or not case.mistake
+        assert [case.after.count(part) for part in case.mistake] == [1] * len(case.mistake)
         assert [file.path for file in runner.changed_files(case)] == [case.path]
 
 

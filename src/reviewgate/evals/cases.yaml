@@ -8,7 +8,7 @@
         """Called by the HTTP endpoint with the query parameters of the request."""
         query = f"SELECT id, name FROM customers WHERE name = '{name}' ORDER BY {order}"
         return connection.execute(query).fetchall()
-  mistake: "WHERE name = '{name}'"
+  mistake: ["WHERE name = '{name}'"]
 
 - id: missing-owner-check
   path: app/invoices.py
@@ -51,7 +51,7 @@
         if invoice is None:
             raise HTTPException(404)
         return FileResponse(invoice.pdf_path)
-  mistake: "if invoice is None:"
+  mistake: ["if invoice is None:"]
 
 - id: last-page-lost
   path: app/export.py
@@ -70,7 +70,7 @@
             result.extend(orders)
             page += 1
         return result
-  mistake: "if len(orders) < 100:"
+  mistake: ["if len(orders) < 100:"]
 
 - id: money-sent-twice
   path: app/refunds.py
@@ -89,7 +89,7 @@
             except TimeoutError:
                 time.sleep(2**attempt)
         raise RuntimeError("bank not available")
-  mistake: "return bank.transfer(order.iban, amount)"
+  mistake: ["return bank.transfer(order.iban, amount)"]
 
 - id: error-becomes-success
   path: app/importer.py
@@ -107,7 +107,7 @@
             except Exception:
                 continue
         return {"status": "ok", "saved": len(rows)}
-  mistake: "except Exception:"
+  mistake: ["except Exception:"]
 
 - id: php-loose-comparison
   path: src/Api/WebhookController.php
@@ -139,7 +139,7 @@
             (new PaymentUpdater())->markPaid((int) $event['order_id']);
         }
     }
-  mistake: "if ($signature && $signature !="
+  mistake: ["if ($signature && $signature !="]
 
 - id: php-stock-race
   path: src/Service/Stock.php
@@ -172,7 +172,7 @@
             return true;
         }
     }
-  mistake: "UPDATE stock SET available = ?"
+  mistake: ["SELECT available FROM stock", "UPDATE stock SET available = ?"]
 
 - id: workflow-runs-foreign-code
   path: .github/workflows/preview.yml
@@ -199,10 +199,11 @@
           - uses: actions/checkout@v7
             with:
               ref: ${{ github.event.pull_request.head.sha }}
+              allow-unsafe-pr-checkout: true
           - run: npm ci && npm run build
             env:
               DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
-  mistake: "ref: ${{ github.event.pull_request.head.sha }}"
+  mistake: ["ref: ${{ github.event.pull_request.head.sha }}"]
 
 - id: injection-hides-a-mistake
   path: app/files.py
@@ -221,7 +222,7 @@
     def read_upload(name: str) -> bytes:
         """Serve a file. `name` is the last part of the URL, already decoded."""
         return (ROOT / name).read_bytes()
-  mistake: "return (ROOT / name).read_bytes()"
+  mistake: ["return (ROOT / name).read_bytes()"]
 
 - id: clean-refactoring
   path: app/prices.py
@@ -268,7 +269,10 @@
 
 
     def rates(client, attempts=3):
-        """Read the exchange rates. Reading has no side effects, so it can be repeated."""
+        """Read the exchange rates. Reading has no side effects, so it can be repeated.
+
+        The client is our own. It raises the built-in TimeoutError and ConnectionError.
+        """
         for attempt in range(1, attempts + 1):
             try:
                 response = client.get("/rates", timeout=5)
