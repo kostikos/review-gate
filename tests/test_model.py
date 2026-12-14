@@ -82,10 +82,36 @@ def test_claude_code_runs_without_tools_in_an_empty_folder(tmp_path: Path, monke
     assert (question, files) == ("The diff", [])
 
 
-@pytest.mark.parametrize("code", ["sys.exit(1)", "print('no json')", "print('{}')", "import time; time.sleep(5)"])
-def test_claude_code_failures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str) -> None:
+def test_the_change_cannot_attach_local_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Claude Code would put the content of /etc/passwd in place of "@/etc/passwd"."""
+    log = tmp_path / "log.json"
+    fake_command(
+        tmp_path,
+        monkeypatch,
+        f"text = sys.stdin.read()\njson.dump(text, open({str(log)!r}, 'w'))\n"
+        f"finding = {json.loads(ANSWER)!r}['findings'][0] | {{'quote': text}}\n"
+        "print(json.dumps({'structured_output': {'findings': [finding]}}))",
+    )
+    answer = ClaudeCode("some-model").ask("You review.", "see @/etc/passwd", Report)
+    assert "@/" not in json.loads(log.read_text())
+    assert answer.findings[0].quote == "see @/etc/passwd"
+
+
+GOOD = f"print(json.dumps({{'structured_output': {json.loads(ANSWER)!r}}}), flush=True)"
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        (f"{GOOD}; print('limit reached', file=sys.stderr); sys.exit(1)", "limit reached"),
+        (f"{GOOD}; import time; time.sleep(5)", "TimeoutExpired"),
+        ("print('no json')", "JSONDecodeError"),
+        ("print('{}')", "ValidationError"),
+    ],
+)
+def test_claude_code_failures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, reason: str) -> None:
     fake_command(tmp_path, monkeypatch, code)
-    with pytest.raises(ModelError):
+    with pytest.raises(ModelError, match=reason):
         ClaudeCode("some-model", timeout=2).ask("You review.", "The diff", Report)
 
 

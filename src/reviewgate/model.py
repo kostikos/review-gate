@@ -11,6 +11,8 @@ from typing import Any, Protocol
 from anthropic import Anthropic, APIError
 from pydantic import BaseModel, ValidationError
 
+INVISIBLE = "\u200b"  # a space without width
+
 
 class ModelError(RuntimeError):
     """No usable answer. The review is then incomplete, which is never the same as 'nothing found'."""
@@ -57,19 +59,18 @@ class ClaudeCode:
     def ask[T: BaseModel](self, system: str, question: str, schema: type[T]) -> T:
         command = ["claude", "-p", "--model", self.model, "--effort", self.effort, "--output-format", "json"]
         command += ["--json-schema", json.dumps(schema.model_json_schema()), "--system-prompt", system]
-        # No tools, no settings, an empty folder: the text under review cannot make it read or run anything.
+        # No tools, no settings, an empty folder: the text under review cannot make it run anything.
         command += ["--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"]
+        # Claude Code replaces "@/some/path" in a prompt by the content of that file, even without tools.
+        question = question.replace("@", f"@{INVISIBLE}")
         with tempfile.TemporaryDirectory() as folder:
             try:
                 done = subprocess.run(
-                    command,
-                    input=question,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout,
-                    cwd=folder,
-                    check=True,
+                    command, input=question, capture_output=True, text=True, timeout=self.timeout, cwd=folder
                 )
-                return schema.model_validate(json.loads(done.stdout).get("structured_output"))
+                if done.returncode != 0:
+                    raise ModelError(f"Claude Code failed: {(done.stderr or done.stdout).strip()[-300:]}")
+                answer = json.loads(done.stdout).get("structured_output")
+                return schema.model_validate_json(json.dumps(answer, ensure_ascii=False).replace(INVISIBLE, ""))
             except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValidationError) as exc:
                 raise ModelError(f"Claude Code gave no usable answer ({type(exc).__name__})") from exc

@@ -46,6 +46,12 @@ def test_without_a_second_opinion_the_finding_still_blocks(answer: Exception | l
     assert decide(review, CONFIG).outcome == Outcome.BLOCKED
 
 
+def test_a_failed_second_opinion_makes_the_review_incomplete() -> None:
+    minor = PROBLEM.model_copy(update={"severity": "medium"})
+    decision = decide(run([CODE], CONFIG, Scripted(correctness=[minor], doubt=DOWN)), CONFIG)
+    assert (decision.outcome, decision.may_merge) == (Outcome.INCOMPLETE, False)
+
+
 def test_the_same_problem_is_reported_once() -> None:
     model = Scripted(
         correctness=[PROBLEM], security=[PROBLEM], doubt=[verdict(1), verdict(2, "duplicate", duplicate_of=1)]

@@ -15,12 +15,15 @@ HEADLINE = {
 }
 
 
-def plain(text: str, limit: int = 600) -> str:
+def plain(text: str, limit: int = 600, *, table: bool = False) -> str:
     """No HTML, no images or links, no mentions and no line breaks: nothing that acts when somebody opens the page."""
-    parts = " ".join(text.split())[:limit].split("`")
+    # Without pairs of backticks, or the text around an empty code span could join to a link after it was checked.
+    parts = re.sub("``+", "", " ".join(text.split()))[:limit].split("`")
     if len(parts) % 2 == 0:  # an open code span: treat the last backtick as text
         parts[-2:] = [f"{parts[-2]}'{parts[-1]}"]
-    return "".join(code(part) if i % 2 and part.strip() else _escaped(part) for i, part in enumerate(parts))
+    return "".join(
+        code(part, table=table) if i % 2 and part.strip() else _escaped(part) for i, part in enumerate(parts)
+    )
 
 
 def _escaped(text: str) -> str:
@@ -29,12 +32,13 @@ def _escaped(text: str) -> str:
     return text.replace("@", "@\u200b").replace("://", ":\u200b//").replace("www.", "www\u200b.")
 
 
-def code(text: str) -> str:
-    """Inline code that its content cannot end."""
+def code(text: str, *, table: bool = False) -> str:
+    """Inline code that its content cannot end. In a table, even a pipe in code would end the cell."""
     text = " ".join(text.split())[:200]
     ticks = "`" * (max((len(run) for run in re.findall("`+", text)), default=0) + 1)
     padding = " " if "`" in text else ""
-    return f"{ticks}{padding}{text}{padding}{ticks}".replace("|", "\\|")
+    result = f"{ticks}{padding}{text}{padding}{ticks}"
+    return result.replace("|", "\\|") if table else result
 
 
 def comment(finding: Finding) -> str:
@@ -49,7 +53,7 @@ def summary(review: Review, decision: Decision) -> str:
     if review.findings:
         rows = [
             f"| {'⛔' if f in decision.blocking else ''} | {f.severity} | {f.reviewer} "
-            f"| {code(f'{f.path}:{f.line}')} | {plain(f.title, 200)} |"
+            f"| {code(f'{f.path}:{f.line}', table=True)} | {plain(f.title, 200, table=True)} |"
             for f in review.findings
         ]
         parts.append("\n".join(["| | Severity | Reviewer | Place | Finding |", "|---|---|---|---|---|", *rows]))
