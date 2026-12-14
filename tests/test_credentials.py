@@ -32,6 +32,10 @@ def test_credentials_are_found_and_removed(kind: str) -> None:
     assert secret not in finding.model_dump_json()
 
 
+def test_a_password_without_a_user_name() -> None:
+    assert len(scan([file("a.py", "redis://:" + "Tr0ub4dor3" + "@cache:6379")])[0]) == 1
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -71,10 +75,12 @@ def test_a_private_key_in_source_code() -> None:
     assert clean.lines[-1].text == "run()"
 
 
-@pytest.mark.parametrize("lines", [[BODY[0], BODY[1]], [BODY[1], BODY[2], KEY_END]])
+@pytest.mark.parametrize(
+    "lines", [[KEY_BEGIN, "c2hvcnQgbGluZSBvbmx5"], [BODY[0], BODY[1]], [BODY[1], BODY[2], KEY_END]]
+)
 def test_a_change_in_the_middle_of_a_key(lines: list[str]) -> None:
     _, [clean] = scan([file("key.pem", *lines)])
-    assert not any(part in clean.render() for part in BODY)
+    assert not any(part in clean.render() for part in [*BODY, "c2hvcnQ"])
 
 
 def test_code_about_keys_stays_visible() -> None:

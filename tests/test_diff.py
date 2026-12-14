@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from reviewgate.diff import GitError, changes, git, parse, read_file
@@ -44,6 +46,27 @@ def test_unusual_file_names(repository: Repository, name: str) -> None:
     repository.commit({name: "new\n", "a.py": "changed\n"})
     files = {file.path: file for file in changes(repository.path, base, "HEAD")}
     assert [line.text for line in files[name].lines] == ["new"]
+
+
+def test_a_name_that_is_not_utf8(repository: Repository) -> None:
+    """Written directly into the index, because not every file system accepts such a name."""
+    base = repository.commit({"a.py": "a\n", "evil.txt": "evil()\n"})
+    blob = git(repository.path, "rev-parse", "HEAD:evil.txt").strip()
+    git(repository.path, "update-index", "--add", "--cacheinfo", f"100644,{blob},{os.fsdecode(b'caf\xe9.py')}")
+    git(repository.path, "commit", "--quiet", "-m", "change")
+    [file] = changes(repository.path, base, "HEAD")
+    assert (file.path, file.added[0].text) == ("caf\ufffd.py", "evil()")
+
+
+def test_a_submodule_cannot_be_hidden(repository: Repository) -> None:
+    settings = '[submodule "lib"]\n\tpath = lib\n\turl = https://example.com/lib\n\tignore = all\n'
+    commits = [repository.commit({".gitmodules": settings})]
+    for commit in ("1" * 40, "2" * 40):
+        git(repository.path, "update-index", "--add", "--cacheinfo", f"160000,{commit},lib")
+        git(repository.path, "commit", "--quiet", "-m", "change")
+        commits.append(git(repository.path, "rev-parse", "HEAD").strip())
+    [file] = changes(repository.path, commits[1], commits[2])
+    assert file.added[0].text == f"Subproject commit {'2' * 40}"
 
 
 def test_what_is_left_out(repository: Repository) -> None:

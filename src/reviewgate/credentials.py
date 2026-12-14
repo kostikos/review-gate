@@ -15,7 +15,7 @@ PATTERNS = {
     "GitLab token": re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"),
     "Anthropic key": re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
     "Slack token": re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
-    "password in a URL": re.compile(r"(?<=://)[^\s:/@\"']+:[^\s/@\"'{}$<>]{8,}(?=@)"),
+    "password in a URL": re.compile(r"(?<=://)[^\s:/@\"']*:[^\s/@\"'{}$<>]{8,}(?=@)"),
 }
 
 

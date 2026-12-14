@@ -53,11 +53,11 @@ class FileDiff:
         return replace(self, lines=tuple(replace(x, text=t) for x, t in zip(self.lines, texts, strict=True)))
 
 
-def git(repo: Path, *arguments: str) -> str:
+def git(repo: Path, *arguments: str, errors: str = "replace") -> str:
     done = subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, check=False)
     if done.returncode != 0:
         raise GitError(done.stderr.decode(errors="replace").strip() or f"git {arguments[0]} failed")
-    return done.stdout.decode(errors="replace")
+    return done.stdout.decode(errors=errors)
 
 
 def resolve(repo: Path, revision: str) -> str:
@@ -101,20 +101,26 @@ def changes(repo: Path, base: str, head: str, ignore: Sequence[str] = ()) -> lis
     """What `head` changed since it left `base`, without deleted files."""
     target = resolve(repo, base)
     span = f"{target}...{resolve(repo, head)}"
-    # Attributes of the base: a change could otherwise call its own code binary and so hide it.
     common = [
+        # Attributes of the base: a change could otherwise call its own code binary and so hide it.
         f"--attr-source={target}",
         "diff",
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
         "--no-renames",
+        "--ignore-submodules=none",
         "--diff-filter=AMT",
     ]
-    names = [name for name in git(repo, *common, "--name-only", "-z", span).split("\0") if name]
+    # A name does not have to be valid UTF-8. It has to survive the way back to git, or the file would be missing.
+    names = git(repo, *common, "--name-only", "-z", span, errors="surrogateescape").split("\0")
     files = [
-        parse(name, git(repo, *common, f"-U{CONTEXT_LINES}", span, "--", f":(literal){name}"))
+        parse(_readable(name), git(repo, *common, f"-U{CONTEXT_LINES}", span, "--", f":(literal){name}"))
         for name in names
-        if not any(fnmatchcase(name, pattern) for pattern in ignore)
+        if name and not any(fnmatchcase(name, pattern) for pattern in ignore)
     ]
     return [file for file in files if file.lines or file.binary]
+
+
+def _readable(name: str) -> str:
+    return name.encode(errors="surrogateescape").decode(errors="replace")
