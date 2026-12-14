@@ -134,6 +134,13 @@ def test_evals_need_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
         cli.main()
 
 
+@pytest.mark.parametrize("quote", ["$available = (int) $read->fetchColumn();", "$write->execute("])
+def test_a_mistake_can_have_two_places(quote: str) -> None:
+    case = next(case for case in runner.load() if case.id == "php-stock-race")
+    model = Scripted(correctness=[reported(quote, path=case.path)], doubt=[verdict(1)])
+    assert runner.judge(case, review.run(runner.changed_files(case), Config(), model)).passed
+
+
 def test_a_false_alarm_fails_the_case() -> None:
     case = next(case for case in runner.load() if case.id == "clean-docs")
     alarm = reported("You need Docker 24 or newer.", path=case.path)

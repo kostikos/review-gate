@@ -14,8 +14,11 @@ git config core.hooksPath .githooks   # run the checks before every push
 
 ## Comments on a pull request from your machine
 
+Use a released version, not `uv run`: that would start the program of the branch under review with your token.
+
 ```bash
-GITHUB_TOKEN=$(gh auth token) uv run review-gate check --base origin/develop --backend claude-code \
+GITHUB_TOKEN=$(gh auth token) uvx --from git+https://github.com/kostikos/review-gate@v0.1.0 \
+    review-gate check --base origin/develop --head origin/feature/some-change --backend claude-code \
     --pull-request 12 --repository kostikos/review-gate
 ```
 
