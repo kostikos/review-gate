@@ -20,26 +20,53 @@ PATTERNS = {
 
 
 KEY_END = re.compile(r"-----END (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----")
+KEY_ON_ONE_LINE = re.compile(rf"{PATTERNS['private key'].pattern}.*?(?:{KEY_END.pattern}|$)")
+# A line of a key in a file, or in source code with quotes and line breaks around it.
+KEY_BODY = re.compile(r"""[\s"'`+,(]*[A-Za-z0-9+/=]{16,}(?:\\n|[\s"'`+,)\\])*""")
+KEY_REST = re.compile(r"""[\s"'`+,(]*[A-Za-z0-9+/=]*(?:\\n|[\s"'`+,)\\])*""")
+KEY_HEADER = re.compile(r"\s*(?:Proc-Type|DEK-Info|Version|Comment): .*")
+# The hunk can lie in the middle of a key. Full lines of a key have 64 or 70 characters with upper and lower case.
+FULL_KEY_LINE = re.compile(r"(?=.*[a-z])(?=.*[A-Z])\s*[A-Za-z0-9+/]{64,76}\s*")
 
 
 def redact(text: str) -> str:
+    text = KEY_ON_ONE_LINE.sub("[REMOVED: private key]", text)
     for kind, pattern in PATTERNS.items():
         text = pattern.sub(f"[REMOVED: {kind}]", text)
     return text
 
 
+def _key_lines(texts: Sequence[str]) -> set[int]:
+    """The positions of lines that belong to a private key. Only its first and last line have a recognisable form."""
+    found = {i for i, text in enumerate(texts) if FULL_KEY_LINE.fullmatch(text)}
+    for start, text in enumerate(texts):
+        begins, ends = PATTERNS["private key"].search(text), KEY_END.search(text)
+        if begins and not ends:
+            found |= set(_body(texts, range(start + 1, len(texts))))
+        elif ends and not begins:
+            found |= {start, *_body(texts, range(start - 1, -1, -1))}
+    return found
+
+
+def _body(texts: Sequence[str], positions: range) -> list[int]:
+    """Walk from a marker into the key and stop at the first line that cannot be part of it."""
+    result: list[int] = []
+    for position in positions:
+        text = texts[position]
+        # The last line of a key can be short. Other short lines are more likely code.
+        last = any(KEY_END.search(texts[i]) for i in (position - 1, position + 1) if 0 <= i < len(texts))
+        if not (KEY_BODY.fullmatch(text) or KEY_HEADER.fullmatch(text) or (last and KEY_REST.fullmatch(text))):
+            if text.strip():
+                break
+            continue
+        result.append(position)
+    return result
+
+
 def _clean(file: FileDiff) -> FileDiff:
-    """Remove the secrets of a file. A private key has many lines, and only the first one has a recognisable form."""
-    texts = []
-    inside_key = False
-    for line in file.lines:
-        starts = PATTERNS["private key"].search(line.text) is not None
-        if inside_key and not starts:
-            texts.append("[REMOVED: private key]")
-        else:
-            texts.append(redact(line.text))
-        inside_key = (inside_key or starts) and KEY_END.search(line.text) is None
-    return file.with_texts(texts)
+    texts = [line.text for line in file.lines]
+    inside = _key_lines(texts)
+    return file.with_texts(["[REMOVED: private key]" if i in inside else redact(text) for i, text in enumerate(texts)])
 
 
 def scan(files: Sequence[FileDiff]) -> tuple[list[Finding], list[FileDiff]]:

@@ -47,12 +47,40 @@ def test_placeholders_are_no_credentials(text: str) -> None:
     assert redact(text) == text
 
 
+BODY = ["MIIEowIBAAKCAQEA" + "aB3/" * 12, "Zx9+" * 16, "Q2w="]
+
+
 def test_the_whole_private_key_is_removed() -> None:
-    [finding], [clean] = scan([file("key.pem", KEY_BEGIN, "MIIEow", "IBAAKC", KEY_END, "after")])
+    [finding], [clean] = scan([file("key.pem", KEY_BEGIN, *BODY, KEY_END, "after")])
     assert finding.line == 1
-    assert "MIIEow" not in clean.render()
-    assert "IBAAKC" not in clean.render()
+    assert not any(part in clean.render() for part in BODY)
     assert clean.lines[-1].text == "after"
+
+
+def test_a_private_key_on_one_line() -> None:
+    text = f'{{"key": "{KEY_BEGIN}\\n{BODY[0]}\\n{KEY_END}\\n", "project": "shop"}}'
+    [finding], [clean] = scan([file("account.json", text)])
+    assert BODY[0] not in clean.render() + finding.quote
+    assert '"project": "shop"' in clean.render()
+
+
+def test_a_private_key_in_source_code() -> None:
+    lines = [f'KEY = ("{KEY_BEGIN}\\n"', *(f'    "{line}\\n"' for line in BODY), f'    "{KEY_END}")', "run()"]
+    _, [clean] = scan([file("key.py", *lines)])
+    assert not any(part in clean.render() for part in BODY)
+    assert clean.lines[-1].text == "run()"
+
+
+@pytest.mark.parametrize("lines", [[BODY[0], BODY[1]], [BODY[1], BODY[2], KEY_END]])
+def test_a_change_in_the_middle_of_a_key(lines: list[str]) -> None:
+    _, [clean] = scan([file("key.pem", *lines)])
+    assert not any(part in clean.render() for part in BODY)
+
+
+def test_code_about_keys_stays_visible() -> None:
+    code = [f'if line == "{KEY_BEGIN}":', "    return", "", "def next_function():", f'    assert "{KEY_END}" in text']
+    _, [clean] = scan([file("a.py", *code)])
+    assert [line.text for line in clean.lines][1:4] == code[1:4]
 
 
 def test_removed_and_unchanged_lines_are_cleaned_but_not_reported() -> None:

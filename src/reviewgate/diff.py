@@ -30,6 +30,7 @@ class Line:
 class FileDiff:
     path: str
     lines: tuple[Line, ...]
+    binary: bool = False  # git shows no lines, so nobody can review it here
 
     @property
     def added(self) -> list[Line]:
@@ -93,17 +94,27 @@ def parse(path: str, patch: str) -> FileDiff:
             lines.append(Line(kind, None, text))
         if kind in "- ":
             old_left -= 1
-    return FileDiff(path, tuple(lines))
+    return FileDiff(path, tuple(lines), binary=not lines and "\nBinary files " in patch)
 
 
 def changes(repo: Path, base: str, head: str, ignore: Sequence[str] = ()) -> list[FileDiff]:
-    """What `head` changed since it left `base`. Deleted and binary files have nothing to review."""
-    span = f"{resolve(repo, base)}...{resolve(repo, head)}"
-    common = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=AMT"]
+    """What `head` changed since it left `base`, without deleted files."""
+    target = resolve(repo, base)
+    span = f"{target}...{resolve(repo, head)}"
+    # Attributes of the base: a change could otherwise call its own code binary and so hide it.
+    common = [
+        f"--attr-source={target}",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--diff-filter=AMT",
+    ]
     names = [name for name in git(repo, *common, "--name-only", "-z", span).split("\0") if name]
     files = [
         parse(name, git(repo, *common, f"-U{CONTEXT_LINES}", span, "--", f":(literal){name}"))
         for name in names
         if not any(fnmatchcase(name, pattern) for pattern in ignore)
     ]
-    return [file for file in files if file.lines]
+    return [file for file in files if file.lines or file.binary]

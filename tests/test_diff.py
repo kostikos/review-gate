@@ -26,7 +26,7 @@ def test_only_the_changes_of_the_branch_count(repository: Repository) -> None:
     mine = repository.commit({})
     repository.commit({})
     git(repository.path, "checkout", "--quiet", "-b", "other", start)
-    repository.commit({"theirs.py": "theirs\n"})
+    repository.commit({"theirs.py": "theirs\n", "a.py": "changed by them\n"})
     assert [file.path for file in changes(repository.path, "other", mine)] == ["mine.py"]
 
 
@@ -41,15 +41,29 @@ def test_code_that_looks_like_a_diff_header(repository: Repository) -> None:
 @pytest.mark.parametrize("name", ["with space.py", "ünïcode.py", 'quote".py', "[a].py", "tab\t.py", "-dash.py"])
 def test_unusual_file_names(repository: Repository, name: str) -> None:
     base = repository.commit({"a.py": "a\n"})
-    repository.commit({name: "new\n", "other.py": "other\n"})
+    repository.commit({name: "new\n", "a.py": "changed\n"})
     files = {file.path: file for file in changes(repository.path, base, "HEAD")}
     assert [line.text for line in files[name].lines] == ["new"]
 
 
 def test_what_is_left_out(repository: Repository) -> None:
     base = repository.commit({"gone.py": "x\n", "a.py": "a\n"})
-    repository.commit({"gone.py": None, "logo.png": b"\x00\x01", "uv.lock": "x\n", "docs/a.lock": "x\n", "a.py": "b\n"})
+    repository.commit({"gone.py": None, "empty.py": "", "uv.lock": "x\n", "docs/a.lock": "x\n", "a.py": "b\n"})
     assert [file.path for file in changes(repository.path, base, "HEAD", ["*.lock"])] == ["a.py"]
+
+
+def test_a_change_cannot_hide_its_code_as_binary(repository: Repository) -> None:
+    base = repository.commit({"a.py": "a\n"})
+    repository.commit({"a.py": "evil()\n", ".gitattributes": "*.py -diff\n"})
+    files = {file.path: file for file in changes(repository.path, base, "HEAD")}
+    assert [line.text for line in files["a.py"].added] == ["evil()"]
+
+
+def test_binary_files_are_named(repository: Repository) -> None:
+    base = repository.commit({"a.py": "a\n"})
+    repository.commit({"a.py": b"evil()\x00\n"})
+    [file] = changes(repository.path, base, "HEAD")
+    assert (file.path, file.binary, file.lines) == ("a.py", True, ())
 
 
 def test_hunks_far_apart_keep_their_numbers(repository: Repository) -> None:
