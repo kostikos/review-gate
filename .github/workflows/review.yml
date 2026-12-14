@@ -1,0 +1,40 @@
+name: Review
+
+# Not pull_request_target: a change from a fork must never run next to the API key.
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: review-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: change
+          persist-credentials: false
+      # The reviewer is the one of the target branch. A change cannot rewrite the program that judges it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+      - uses: ./trusted # zizmor: ignore[self-repository] $/ would run the version of the change
+        with:
+          directory: change
+          base: ${{ github.event.pull_request.base.sha }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # A fork gets a token that may only read, so the result is on the page of the run instead.
+          comment: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
