@@ -130,8 +130,14 @@ def test_findings_about_other_code_are_dropped(wrong: object) -> None:
     assert (review.findings, review.misplaced) == ([], ["It breaks"])
 
 
-def test_missing_tests_never_block() -> None:
-    model = Scripted(tests=[PROBLEM], doubt=[verdict(1, severity="critical")])
+def test_an_invisible_character_does_not_hide_a_line() -> None:
+    hidden = file("app.py", "return items[0]\u200b  # fine")
+    assert place(reported("return items[0]  # fine"), [hidden], "correctness") is not None
+
+
+@pytest.mark.parametrize("answer", [[verdict(1, severity="critical")], DOWN])
+def test_missing_tests_never_block(answer: list[Any] | Exception) -> None:
+    model = Scripted(tests=[PROBLEM], doubt=answer)
     assert run([CODE], CONFIG, model).findings[0].severity == "medium"
 
 

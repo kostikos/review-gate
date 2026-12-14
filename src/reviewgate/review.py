@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import unicodedata
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -115,8 +116,8 @@ def place(reported: Reported, files: Sequence[FileDiff], reviewer: str) -> Findi
     file = next((file for file in files if file.path == reported.path), None)
     if file is None:
         return None
-    lines = {number: " ".join(text.split()) for number, text in file.commentable.items()}
-    for quote in filter(None, (" ".join(part.split()) for part in reported.quote.splitlines())):
+    lines = {number: _normal(text) for number, text in file.commentable.items()}
+    for quote in filter(None, map(_normal, reported.quote.splitlines())):
         exact = [number for number, text in lines.items() if text == quote]
         partly = [number for number, text in lines.items() if len(quote) >= MIN_PARTIAL_QUOTE and quote in text]
         if matches := exact or partly:
@@ -125,6 +126,11 @@ def place(reported: Reported, files: Sequence[FileDiff], reviewer: str) -> Findi
             changes["severity"] = _limited(reviewer, reported.severity)
             return Finding.model_validate(reported.model_dump() | changes | {"reviewer": reviewer})
     return None
+
+
+def _normal(text: str) -> str:
+    """Without invisible characters: an author could add one, and a quote that lacks it would not be found."""
+    return " ".join("".join(char for char in text if unicodedata.category(char) != "Cf").split())
 
 
 def _limited(reviewer: str, severity: Severity) -> Severity:
