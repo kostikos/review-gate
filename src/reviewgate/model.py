@@ -66,11 +66,11 @@ class ClaudeCode:
         with tempfile.TemporaryDirectory() as folder:
             try:
                 done = subprocess.run(
-                    command, input=question, capture_output=True, text=True, timeout=self.timeout, cwd=folder
+                    command, input=question, capture_output=True, encoding="utf-8", timeout=self.timeout, cwd=folder
                 )
                 if done.returncode != 0:
                     raise ModelError(f"Claude Code failed: {(done.stderr or done.stdout).strip()[-300:]}")
                 answer = json.loads(done.stdout).get("structured_output")
-                return schema.model_validate_json(json.dumps(answer, ensure_ascii=False).replace(INVISIBLE, ""))
+                return schema.model_validate_json(json.dumps(answer, ensure_ascii=False).replace(f"@{INVISIBLE}", "@"))
             except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValidationError) as exc:
                 raise ModelError(f"Claude Code gave no usable answer ({type(exc).__name__})") from exc
