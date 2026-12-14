@@ -32,8 +32,15 @@ def test_credentials_are_found_and_removed(kind: str) -> None:
     assert secret not in finding.model_dump_json()
 
 
-def test_a_password_without_a_user_name() -> None:
-    assert len(scan([file("a.py", "redis://:" + "Tr0ub4dor3" + "@cache:6379")])[0]) == 1
+@pytest.mark.parametrize("login", [":" + "Tr0ub4dor3", "app:" + "Tr0ub{4}$dor<3>"])
+def test_unusual_passwords_in_a_url(login: str) -> None:
+    assert len(scan([file("a.py", f"redis://{login}@cache:6379")])[0]) == 1
+
+
+def test_a_private_key_in_php_code() -> None:
+    _, [clean] = scan([file("key.php", f"$key = '{KEY_BEGIN}\\r\\n' .", f"    '{BODY[0]}\\r\\n' .", "run();")])
+    assert BODY[0] not in clean.render()
+    assert clean.lines[-1].text == "run();"
 
 
 @pytest.mark.parametrize(

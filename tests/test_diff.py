@@ -48,6 +48,15 @@ def test_unusual_file_names(repository: Repository, name: str) -> None:
     assert [line.text for line in files[name].lines] == ["new"]
 
 
+def test_a_link_that_becomes_a_binary_file(repository: Repository) -> None:
+    (repository.path / "tool").symlink_to("other")
+    base = repository.commit({})
+    (repository.path / "tool").unlink()
+    repository.commit({"tool": b"\x7fELF\x00"})
+    [file] = changes(repository.path, base, "HEAD")
+    assert file.binary
+
+
 def test_a_name_that_is_not_utf8(repository: Repository) -> None:
     """Written directly into the index, because not every file system accepts such a name."""
     base = repository.commit({"a.py": "a\n", "evil.txt": "evil()\n"})

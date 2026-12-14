@@ -15,15 +15,15 @@ PATTERNS = {
     "GitLab token": re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"),
     "Anthropic key": re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
     "Slack token": re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
-    "password in a URL": re.compile(r"(?<=://)[^\s:/@\"']*:[^\s/@\"'{}$<>]{8,}(?=@)"),
+    "password in a URL": re.compile(r"(?<=://)[^\s:/@\"']*:(?![${<\[])[^\s/@\"']{8,}(?=@)"),
 }
 
 
 KEY_END = re.compile(r"-----END (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----")
 KEY_ON_ONE_LINE = re.compile(rf"{PATTERNS['private key'].pattern}.*?(?:{KEY_END.pattern}|$)")
 # A line of a key in a file, or in source code with quotes and line breaks around it.
-KEY_BODY = re.compile(r"""[\s"'`+,(]*[A-Za-z0-9+/=]{16,}(?:\\n|[\s"'`+,)\\])*""")
-KEY_REST = re.compile(r"""[\s"'`+,(]*[A-Za-z0-9+/=]*(?:\\n|[\s"'`+,)\\])*""")
+KEY_BODY = re.compile(r"""[\s"'`+,(]*[A-Za-z0-9+/=]{16,}(?:\\[rn]|[\s"'`+,.)\\])*""")
+KEY_REST = re.compile(r"""[\s"'`+,(]*[A-Za-z0-9+/=]*(?:\\[rn]|[\s"'`+,.)\\])*""")
 KEY_HEADER = re.compile(r"\s*(?:Proc-Type|DEK-Info|Version|Comment): .*")
 # The hunk can lie in the middle of a key. Full lines of a key have 64 or 70 characters with upper and lower case.
 FULL_KEY_LINE = re.compile(r"(?=.*[a-z])(?=.*[A-Z])\s*[A-Za-z0-9+/]{64,76}\s*")

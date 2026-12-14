@@ -30,7 +30,7 @@ class Line:
 class FileDiff:
     path: str
     lines: tuple[Line, ...]
-    binary: bool = False  # git shows no lines, so nobody can review it here
+    binary: bool = False  # git does not show the new content, so nobody can review it here
 
     @property
     def added(self) -> list[Line]:
@@ -76,8 +76,10 @@ def parse(path: str, patch: str) -> FileDiff:
     """Parse the patch of one file. The line counts in the hunk header say where a hunk ends, not the text in it."""
     lines: list[Line] = []
     old_left = new_left = number = 0
+    binary = False
     for raw in patch.split("\n"):
         if old_left <= 0 and new_left <= 0:
+            binary = binary or raw.startswith("Binary files ")
             if match := HUNK.match(raw):
                 old_left = int(match[1] or 1)
                 number = int(match[2])
@@ -94,7 +96,7 @@ def parse(path: str, patch: str) -> FileDiff:
             lines.append(Line(kind, None, text))
         if kind in "- ":
             old_left -= 1
-    return FileDiff(path, tuple(lines), binary=not lines and "\nBinary files " in patch)
+    return FileDiff(path, tuple(lines), binary=binary)
 
 
 def changes(repo: Path, base: str, head: str, ignore: Sequence[str] = ()) -> list[FileDiff]:
