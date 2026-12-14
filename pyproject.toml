@@ -5,7 +5,10 @@ description = "Pull request reviewers for GitHub Actions: narrow AI reviewers, a
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
-dependencies = ["anthropic>=2", "pydantic>=2.10", "pyyaml>=6"]
+dependencies = ["anthropic>=2", "httpx>=0.28", "pydantic>=2.10", "pyyaml>=6"]
+
+[project.scripts]
+review-gate = "reviewgate.cli:main"
 
 [dependency-groups]
 dev = ["httpx2", "mypy>=1.14", "pytest>=8.3", "pytest-cov>=6", "ruff>=0.9", "types-pyyaml"]

@@ -1,0 +1,6 @@
+# Settings for the review of this repository. The version on the target branch applies.
+model = "claude-sonnet-5-5"
+block_at = "high"
+ignore = ["uv.lock"]
+# This repository has no API key in its CI. The reviewers then run on the machine of the author, see CONTRIBUTING.md.
+on_incomplete = "warn"
