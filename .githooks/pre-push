@@ -5,3 +5,9 @@ uv run ruff check .
 uv run ruff format --check .
 uv run mypy
 uv run pytest --quiet
+
+# The AI reviewers run through Claude Code if it is installed. REVIEW=0 git push skips them once.
+if [ "${REVIEW:-1}" != 0 ] && command -v claude >/dev/null; then
+    git fetch --quiet origin develop
+    uv run review-gate check --base origin/develop --backend claude-code
+fi

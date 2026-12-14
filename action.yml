@@ -1,0 +1,40 @@
+name: review-gate
+description: Narrow AI reviewers, a second opinion on every finding, and a merge gate made of plain rules
+
+inputs:
+  base:
+    description: Commit or branch that the change will be merged into
+    required: true
+  directory:
+    description: Folder with the repository, checked out with its full history
+    default: "."
+  anthropic-api-key:
+    description: Without it only the search for credentials runs, and the result says so
+    default: ""
+  comment:
+    description: Also comment on the pull request. Needs the permission pull-requests write.
+    default: "true"
+  github-token:
+    description: Token for the comments
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        python-version: "3.12"
+        enable-cache: false
+    - shell: bash
+      env:
+        ACTION: ${{ github.action_path }}
+        BASE: ${{ inputs.base }}
+        DIRECTORY: ${{ inputs.directory }}
+        COMMENT: ${{ inputs.comment }}
+        NUMBER: ${{ github.event.pull_request.number }}
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        options=(--repo "$DIRECTORY" --base "$BASE")
+        if [ "$COMMENT" = "true" ]; then options+=(--pull-request "$NUMBER"); fi
+        uv run --project "$ACTION" --locked --no-dev review-gate check "${options[@]}"
