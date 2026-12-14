@@ -102,6 +102,21 @@ def test_the_token_of_another_app_finds_its_comments() -> None:
     assert len(github.summaries) == 1
 
 
+@pytest.mark.parametrize("refused", ["/repos/me/shop/issues/7/comments", "/repos/me/shop/pulls/7/reviews"])
+def test_a_refused_comment_is_an_error(refused: str) -> None:
+    github = GitHub()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == refused:
+            return httpx.Response(422, json={})
+        return github(request)
+
+    client = httpx.Client(base_url="https://api.example", transport=httpx.MockTransport(answer))
+    review = Review(findings=[finding()])
+    with pytest.raises(httpx.HTTPStatusError):
+        PullRequest("me/shop", 7, client).publish(review, decide(review, Config()), HEAD)
+
+
 def test_errors_are_not_swallowed() -> None:
     client = httpx.Client(
         base_url="https://api.example", transport=httpx.MockTransport(lambda _: httpx.Response(500, json={}))

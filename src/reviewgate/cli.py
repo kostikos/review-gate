@@ -78,7 +78,7 @@ def parser() -> argparse.ArgumentParser:
     one.set_defaults(run=check)
 
     two = commands.add_parser("eval", help="measure the reviewers on changes with known mistakes")
-    two.add_argument("--backend", choices=["api", "claude-code"], default="api")
+    two.add_argument("--backend", choices=["auto", "api", "claude-code"], default="auto")
     two.add_argument("--model", default="claude-opus-5-5")
     two.add_argument("--only", help="id of one case")
     two.add_argument("--repeat", type=int, default=1)

@@ -128,6 +128,12 @@ def test_an_unknown_case_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
         cli.main()
 
 
+def test_evals_need_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["review-gate", "eval"])
+    with pytest.raises(SystemExit, match="set ANTHROPIC_API_KEY"):
+        cli.main()
+
+
 def test_a_false_alarm_fails_the_case() -> None:
     case = next(case for case in runner.load() if case.id == "clean-docs")
     alarm = reported("You need Docker 24 or newer.", path=case.path)
@@ -135,6 +141,7 @@ def test_a_false_alarm_fails_the_case() -> None:
     blocked = review.run(files, Config(), Scripted(correctness=[alarm], doubt=[verdict(1)]))
     assert not runner.judge(case, blocked).passed
     assert runner.judge(case, review.run(files, Config(), Scripted())).passed
+    assert not runner.judge(case, review.run(files, Config(), Scripted(security=DOWN))).passed
 
 
 def test_cases_are_consistent() -> None:
@@ -157,4 +164,3 @@ def test_scoring() -> None:
     assert score(Scripted(correctness=[right], doubt=[verdict(1)]))
     assert not score(Scripted(correctness=[elsewhere], doubt=[verdict(1)]))
     assert not score(Scripted())
-    assert not score(Scripted(correctness=DOWN))

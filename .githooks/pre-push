@@ -1,6 +1,8 @@
 #!/bin/sh
 # The checks of the CI, before anything leaves this machine. Turn on once with: git config core.hooksPath .githooks
 set -e
+pushed=$(cat) # one line per branch: local name, local commit, remote name, remote commit
+
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
@@ -9,5 +11,8 @@ uv run pytest --quiet
 # The AI reviewers run through Claude Code if it is installed. REVIEW=0 git push skips them once.
 if [ "${REVIEW:-1}" != 0 ] && command -v claude >/dev/null; then
     git fetch --quiet origin develop
-    uv run review-gate check --base origin/develop --backend claude-code
+    echo "$pushed" | while read -r _ commit _; do
+        case "$commit" in "" | 0000000*) continue ;; esac # nothing to push, or a branch is deleted
+        uv run review-gate check --base origin/develop --head "$commit" --backend claude-code </dev/null
+    done
 fi
