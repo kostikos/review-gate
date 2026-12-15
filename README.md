@@ -7,7 +7,7 @@ Reviews a pull request with Claude and decides by fixed rules whether it may be 
 hook before a push.
 
 An AI review is only useful if people keep reading it. So the goal is not many comments but few wrong ones, and a decision
-that nobody can talk the model out of.
+made by code from what the models report, not by a model.
 
 ```mermaid
 flowchart LR
@@ -35,7 +35,8 @@ change could have made the reviewer read files of the machine it runs on
 | Three narrow reviewers instead of one for everything. | Each has one question. "Find everything" gives long lists of small things. |
 | A second call tries to refute each finding. | Wrong findings usually sound plausible. What was refuted stays readable in the summary. |
 | A finding must quote a line of the change. | The comment lands on the right line, and invented places are noticed. |
-| The gate is a pure function without a model. | The model reports; the rule "high blocks" is applied by code. |
+| The gate is a pure function of the findings. | The models report findings and set their severity; code applies the rule "high blocks". A model that judges a real problem too mild can still let it through, but no text in the change can make the gate skip a finding. Credentials found by pattern block without a model. |
+| Duplicates keep the highest severity. | The second opinion may merge findings that describe one problem, but the group keeps its most severe member. |
 | A failed or missing reviewer means "incomplete", never "passed". | Silence must not look like approval. The second opinion works the same way: no answer does not refute. |
 | It only comments and never approves. | Approval belongs to a person. |
 
@@ -43,8 +44,16 @@ change could have made the reviewer read files of the machine it runs on
 
 Anybody can open a pull request, so everything in it is untrusted:
 
-- Credentials are found by pattern and removed before a model sees the text.
-- Settings and git attributes come from the target branch. A change cannot loosen the rules or hide a file as "binary".
+- Credentials are found by pattern and removed before a model sees the text. Recognised are private keys, AWS access keys,
+  GitHub, GitLab, Slack and Anthropic tokens, OpenAI keys, Stripe live keys, Google API keys, passwords in URLs, and values
+  with a digit that are assigned to names such as `DB_PASSWORD`, `client_secret` or `API_KEY`, in code or a `.env` file.
+  Other formats reach the model as they are.
+- Every changed file is searched for credentials, also the files in `ignore`, which only skip the AI reviewers and are named
+  in the summary.
+- Settings and git attributes come from the target branch, so a change cannot loosen the rules or declare its own code
+  binary in `.gitattributes`. A file that git still sees as binary, for example because of one NUL byte, is searched for
+  credentials in the text that its bytes contain, but no reviewer reads it. It blocks the merge, even with
+  `on_incomplete = "warn"`, until a person has looked at it and added it to `ignore` on the target branch.
 - In the workflow, the reviewer itself is checked out from the target branch too.
 - The diff stands between tags with a random name. The reviewers have no tools, so an instruction in the code can at most
   spoil an answer, and the evals contain such a case.
@@ -84,8 +93,8 @@ Settings go into `.review-gate.toml` on the target branch. All are optional:
 ```toml
 model = "claude-opus-5-5"
 block_at = "high"          # critical, high, medium or low
-on_incomplete = "block"    # or "warn"
-ignore = ["*.lock", "*.png"]
+on_incomplete = "block"    # or "warn": reviewers that could not run do not block
+ignore = ["*.lock", "*.png"]  # searched for credentials, not reviewed
 max_batch_chars = 60000    # a larger change is split into portions,
 max_batches = 4            # and what is left over is named as not reviewed
 ```
@@ -116,7 +125,11 @@ direct API is covered by tests with a fake network; these numbers do not come fr
 ## How changes get into this repository
 
 `feature/*` → pull request → `develop` → pull request → `main` → tag → release. Both branches are protected: no direct pushes,
-all checks green, every review thread resolved.
+and every review thread must be resolved before a merge.
+
+Not every merge had all checks green. The first pull request into `main` ([#6](https://github.com/kostikos/review-gate/pull/6))
+was merged while its Review run failed: the workflow takes the reviewer from the target branch, and `main` had no `action.yml`
+yet. Now that `main` has it, every later pull request into `main` is reviewed by the version on `main`.
 
 | When | What runs |
 |---|---|
@@ -134,6 +147,9 @@ They ran on the author's machine, which is why their comments appear under the a
 - The reviewers see the diff with 20 lines around each change, not the whole repository. They miss what only the rest of the code shows.
 - The same change can give slightly different findings in two runs. The gate makes the decision strict, not the model repeatable.
 - A change is reviewed file by file without following renames, so a moved file counts as new.
+- A credential in a format that the list above does not name is not found, and goes to the model.
+- A finding is commented on once per line and reviewer. If the same reviewer finds a second problem on a line that already
+  has its comment after a later push, that problem is only in the summary.
 - Each portion costs three calls, and a fourth if there are findings.
 
 ## Layout
