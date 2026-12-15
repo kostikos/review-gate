@@ -175,9 +175,25 @@ def test_missing_tests_never_block(answer: list[Any] | Exception) -> None:
 
 def test_large_changes_are_split_and_never_silently_shortened() -> None:
     files = [file(f"{n}.py", "x" * 600) for n in range(5)] + [file("huge.py", "x" * 2000)]
-    portions, problems = batches(files, Config(max_batch_chars=1300, max_batches=2))
+    portions, problems, left_out = batches(files, Config(max_batch_chars=1300, max_batches=2))
     assert [[f.path for f in portion] for portion in portions] == [["0.py", "1.py"], ["2.py", "3.py"]]
-    assert problems == ["huge.py is too large to review", "The change is too large: 1 files were not reviewed"]
+    assert problems == ["huge.py is too large to review", "The change is too large: 1 files were not reviewed: 4.py"]
+    assert left_out == ["huge.py", "4.py"]
+
+
+@pytest.mark.parametrize("model", [Scripted(), None])
+def test_even_warn_does_not_let_a_file_through_that_was_too_large(model: Scripted | None) -> None:
+    warn = Config(on_incomplete="warn", max_batch_chars=1000)
+    review = run([CODE, file("huge.py", "x" * 2000)], warn, model)
+    assert review.oversized == ["huge.py"]
+    assert decide(review, warn).may_merge is False
+
+
+def test_a_large_ignored_file_is_no_problem() -> None:
+    warn = Config(on_incomplete="warn", max_batch_chars=1000, ignore=["*.lock"])
+    review = run([CODE, replace(file("uv.lock", "x" * 2000), ignored=True)], warn, Scripted())
+    assert (review.problems, review.oversized) == ([], [])
+    assert decide(review, warn).may_merge
 
 
 def test_every_portion_is_reviewed() -> None:

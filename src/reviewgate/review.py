@@ -91,31 +91,34 @@ class Review:
     misplaced: list[str] = field(default_factory=list)  # titles of findings about lines that are not in the change
     binary: list[str] = field(default_factory=list)  # paths that git shows no diff for
     ignored: list[str] = field(default_factory=list)  # paths that the settings keep from the reviewers
+    oversized: list[str] = field(default_factory=list)  # paths beyond max_batch_chars or max_batches
 
     @property
     def unread(self) -> list[str]:
-        """Binary files that the settings do not ignore: nobody looked at them, and nobody said that is fine."""
-        return [path for path in self.binary if path not in self.ignored]
+        """Files that no reviewer could read, though the settings do not ignore them: binary or too large."""
+        return [path for path in self.binary if path not in self.ignored] + self.oversized
 
 
-def batches(files: Sequence[FileDiff], config: Config) -> tuple[list[list[FileDiff]], list[str]]:
-    """Split the change into portions of limited size. Returns (portions, problems)."""
+def batches(files: Sequence[FileDiff], config: Config) -> tuple[list[list[FileDiff]], list[str], list[str]]:
+    """Split the change into portions of limited size. Returns (portions, problems, paths of files left out)."""
     result: list[list[FileDiff]] = []
-    problems = []
+    problems, left_out = [], []
     size = 0
     for file in files:
         length = len(file.render())
         if length > config.max_batch_chars:
             problems.append(f"{file.path} is too large to review")
+            left_out.append(file.path)
             continue
         if not result or size + length > config.max_batch_chars:
             result.append([])
             size = 0
         result[-1].append(file)
         size += length
-    if skipped := result[config.max_batches :]:
-        problems.append(f"The change is too large: {sum(map(len, skipped))} files were not reviewed")
-    return result[: config.max_batches], problems
+    if skipped := [file.path for portion in result[config.max_batches :] for file in portion]:
+        problems.append(f"The change is too large: {len(skipped)} files were not reviewed: {', '.join(skipped)}")
+        left_out += skipped
+    return result[: config.max_batches], problems, left_out
 
 
 def place(reported: Reported, files: Sequence[FileDiff], reviewer: str) -> Finding | None:
@@ -205,11 +208,12 @@ def run(files: Sequence[FileDiff], config: Config, model: Model | None) -> Revie
     clean = [file for file in clean if file.lines and not (file.binary or file.ignored)]
     if not clean:
         return review
+    # Before the question whether a model is there: what is too large to review should not depend on an API key.
+    portions, problems, review.oversized = batches(clean, config)
+    review.problems += problems
     if model is None:
         review.problems.append("The AI reviewers did not run: no API key is configured")
         return review
-    portions, problems = batches(clean, config)
-    review.problems += problems
     for portion in portions:
         diff = "\n\n".join(file.render() for file in portion)
         placed = _first_opinions(model, diff, portion, review)
