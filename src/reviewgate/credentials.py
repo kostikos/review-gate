@@ -4,9 +4,17 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from functools import partial
 
 from reviewgate.diff import FileDiff
 from reviewgate.findings import Finding, Status
+
+SENSITIVE_NAME = r"(?:password|passwd|secret|secret_?key|token|api_?key|access_?key|private_?key|auth_?key)"
+# Tokens that are public by design: a page cursor in an API answer, the token of a form against CSRF.
+PUBLIC_PREFIX = r"(?<!page)(?<!page_)(?<!csrf)(?<!csrf_)"
+# At least eight characters with a digit, and not a reference or a placeholder.
+PLACEHOLDER = r"(?i:[^\s\"']*(?:example|placeholder|changeme|your|dummy|xxxx|redacted|removed))"
+SENSITIVE_VALUE = rf"""(?![$<{{%\[]|{PLACEHOLDER})(?=[^\s"']*\d)[^\s"']{{8,}}"""
 
 PATTERNS = {
     "private key": re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----"),
@@ -14,9 +22,22 @@ PATTERNS = {
     "GitHub token": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})"),
     "GitLab token": re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"),
     "Anthropic key": re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
-    "Slack token": re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
+    "OpenAI key": re.compile(r"\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})"),
+    "Stripe key": re.compile(r"\b[rs]k_live_[A-Za-z0-9]{20,}"),
+    "Google API key": re.compile(r"\bAIza[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])"),
+    "Slack token": re.compile(r"\b(?:xox[abcdeprs](?:\.xox[abcdeprs])?|xapp-\d)-[A-Za-z0-9-]{10,}"),
     "password in a URL": re.compile(r"(?<=://)[^\s:/@\"']*:(?![${<\[])[^\s/@\"']{8,}(?=@)"),
+    # A name that says what it holds, then a value with a digit. Only the value is removed.
+    "secret in an assignment": re.compile(
+        rf"""(?i)(?<![A-Za-z0-9])[A-Za-z0-9_.-]*{PUBLIC_PREFIX}{SENSITIVE_NAME}["']?\]?\s*(?:=|:|=>)\s*(?P<quote>["'])"""
+        rf"""(?P<secret>{SENSITIVE_VALUE})(?P=quote)"""
+    ),
+    "secret in an environment file": re.compile(
+        rf"""^\s*(?:export\s+)?[A-Z0-9_]*{SENSITIVE_NAME.upper()}=(?P<secret>{SENSITIVE_VALUE})\s*$"""
+    ),
 }
+# Kinds that only say "this looks like a secret". A line that a specific pattern finds is reported once.
+GENERIC = ("secret in an assignment", "secret in an environment file")
 
 
 KEY_END = re.compile(r"-----END (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----")
@@ -32,8 +53,22 @@ FULL_KEY_LINE = re.compile(r"(?=.*[a-z])(?=.*[A-Z])\s*[A-Za-z0-9+/]{64,76}\s*")
 def redact(text: str) -> str:
     text = KEY_ON_ONE_LINE.sub("[REMOVED: private key]", text)
     for kind, pattern in PATTERNS.items():
-        text = pattern.sub(f"[REMOVED: {kind}]", text)
+        text = pattern.sub(partial(_removed, kind=kind), text)
     return text
+
+
+def _removed(match: re.Match[str], *, kind: str) -> str:
+    """The match without its secret. Where a pattern names the secret, the rest stays readable for the reviewers."""
+    if "secret" not in match.re.groupindex:
+        return f"[REMOVED: {kind}]"
+    start, end = (position - match.start() for position in match.span("secret"))
+    return f"{match[0][:start]}[REMOVED: {kind}]{match[0][end:]}"
+
+
+def _kinds(text: str) -> list[str]:
+    kinds = [kind for kind, pattern in PATTERNS.items() if pattern.search(text)]
+    specific = [kind for kind in kinds if kind not in GENERIC]
+    return specific or kinds
 
 
 def _key_lines(texts: Sequence[str]) -> set[int]:
@@ -85,7 +120,6 @@ def scan(files: Sequence[FileDiff]) -> tuple[list[Finding], list[FileDiff]]:
         )
         for file in files
         for line in file.added
-        for kind, pattern in PATTERNS.items()
-        if pattern.search(line.text)
+        for kind in _kinds(line.text)
     ]
     return findings, [_clean(file) for file in files]

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from reviewgate.credentials import PATTERNS, redact, scan
+from reviewgate.credentials import GENERIC, PATTERNS, redact, scan
 from reviewgate.diff import parse
 from reviewgate.findings import Status
 from tests.conftest import FAKE_TOKEN, KEY_BEGIN, KEY_END, file
@@ -13,8 +13,13 @@ EXAMPLES = {
     "GitHub token": FAKE_TOKEN,
     "GitLab token": "glp" + "at-" + "a1B2c3D4e5F6g7H8i9J0",
     "Anthropic key": "sk-" + "ant-" + "a1B2c3D4e5F6g7H8i9J0",
+    "OpenAI key": "sk-" + "proj-" + "Ab3d" * 12,
+    "Stripe key": "sk_" + "live_" + "Ab3d" * 6,
+    "Google API key": "AI" + "za" + "SyA1b2C3d4" * 3 + "E5f6G",
     "Slack token": "xo" + "xb-" + "123456789012-abcdef",
     "password in a URL": "postgresql://app:" + "Tr0ub4dor3" + "@db.example.com/app",
+    "secret in an assignment": "DB_PASS" + 'WORD = "' + "Tr0ub4dor&3xyz" + '"',
+    "secret in an environment file": "export API_TO" + "KEN=" + "a1b2c3d4e5f6",
 }
 
 
@@ -25,11 +30,34 @@ def test_every_pattern_has_an_example() -> None:
 @pytest.mark.parametrize("kind", EXAMPLES)
 def test_credentials_are_found_and_removed(kind: str) -> None:
     secret = EXAMPLES[kind]
-    [finding], [clean] = scan([file("config.py", "import os", f'VALUE = "{secret}"')])
+    line = secret if kind in GENERIC else f'VALUE = "{secret}"'
+    [finding], [clean] = scan([file("config.py", "import os", line)])
     assert (finding.line, finding.severity, finding.status) == (2, "critical", Status.CERTAIN)
     assert kind in finding.title
     assert secret not in clean.render()
     assert secret not in finding.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ("DB_PASS" + 'WORD = "Tr0ub4dor&3xyz"', "Tr0ub4dor&3xyz"),
+        ("'client_sec" + "ret': 'a8f9b7c6d5e4'", "a8f9b7c6d5e4"),
+        ('"api_key": "' + "9f8e7d6c5b4a3210" + '",', "9f8e7d6c5b4a3210"),
+        ("$config['pass" + "word'] => 'S3cure!pass';", "S3cure!pass"),
+        ("SECRET" + "_KEY='django-insecure-4x9#k2'", "django-insecure-4x9#k2"),
+        ("TO" + "KEN=" + "a1b2c3d4e5f6", "a1b2c3d4e5f6"),
+    ],
+)
+def test_only_the_value_of_an_assignment_is_removed(text: str, secret: str) -> None:
+    [finding], [clean] = scan([file("settings.py", text)])
+    assert secret not in clean.render() + finding.quote
+    assert text.split(secret)[0] in clean.render()
+
+
+def test_a_known_token_in_an_assignment_is_reported_once() -> None:
+    [finding] = scan([file("deploy.sh", f"export GITHUB_TOKEN={FAKE_TOKEN}")])[0]
+    assert "GitHub token" in finding.title
 
 
 @pytest.mark.parametrize("login", [":" + "Tr0ub4dor3", "app:" + "Tr0ub{4}$dor<3>"])
@@ -51,6 +79,32 @@ def test_a_private_key_in_php_code() -> None:
         "https://example.com:8080/path?mail=a@example.com",
         "sk-ant-...",
         "postgresql://app:app@localhost/app",
+        # Look like a known format, but are not one
+        "sk-this-is-a-very-long-kebab-case-identifier-name",
+        "task-a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6",
+        "sk_test_" + "Ab3d" * 6,
+        "AIza-short",
+        "xoxo-hugs-and-kisses-to-everybody",
+        # Names of secrets with values that are no secret
+        'password = "changeme123"',
+        'API_KEY = "<your-api-key-1>"',
+        'TOKEN = "${GITHUB_TOKEN}"',
+        "SECRET_KEY = '{{ secret_key_2 }}'",
+        'secret = "[REMOVED: GitHub token]"',
+        'password = "example-pass1"',
+        'token = ""',
+        'password = "short1"',
+        'password: "required"',
+        'MAX_TOKENS = "4096abcd"',
+        'token_type = "bearer12x"',
+        '"nextPageToken": "CiAKGjBpNDd2Nmp2Zml2cXRwYjBpOXA3"',
+        "csrf_token = 'a1b2c3d4e5f6'",
+        'if token == "abc123def":',
+        "password = get_password(user_1)",
+        'api_key = os.getenv("API_KEY", "fallback")',
+        "PASSWORD=${DB_PASSWORD_1}",
+        "DB_PASSWORD=",
+        '<input type="password" name="password1">',
     ],
 )
 def test_placeholders_are_no_credentials(text: str) -> None:
