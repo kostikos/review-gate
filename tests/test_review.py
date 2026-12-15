@@ -73,6 +73,37 @@ def test_a_problem_cannot_vanish_as_a_duplicate_of_nothing(answers: list[Any]) -
     assert len(run([CODE], CONFIG, model).findings) >= 1
 
 
+SHELL = file("app.py", "x = a[0]", "os.system(cmd)")
+
+
+@pytest.mark.parametrize("severity", ["low", "critical"])
+def test_a_duplicate_never_lowers_the_severity(severity: str) -> None:
+    minor = reported("x = a[0]", severity="low", line=1, title="Index")
+    serious = reported("os.system(cmd)", severity="critical", line=2, title="Shell injection")
+    answers = [verdict(1, severity="low"), verdict(2, "duplicate", duplicate_of=1, severity=severity)]
+    review = run([SHELL], CONFIG, Scripted(correctness=[minor], security=[serious], doubt=answers))
+    assert [(f.severity, f.title, f.status) for f in review.findings] == [
+        ("critical", "Shell injection", Status.CONFIRMED)
+    ]
+    assert [f.title for f, _ in review.refuted] == ["Index"]
+    assert decide(review, CONFIG).outcome == Outcome.BLOCKED
+
+
+def test_a_less_severe_duplicate_joins_the_earlier_finding() -> None:
+    minor = PROBLEM.model_copy(update={"severity": "low", "title": "Also"})
+    answers = [verdict(1, severity="high"), verdict(2, "duplicate", duplicate_of=1, severity="low")]
+    review = run([CODE], CONFIG, Scripted(correctness=[PROBLEM], security=[minor], doubt=answers))
+    assert [(f.severity, f.title) for f in review.findings] == [("high", "It breaks")]
+    assert review.refuted[0][1] == "Same problem as: It breaks"
+
+
+def test_a_duplicate_from_the_tests_reviewer_stays_at_medium() -> None:
+    minor = PROBLEM.model_copy(update={"severity": "low"})
+    answers = [verdict(1, severity="low"), verdict(2, "duplicate", duplicate_of=1, severity="critical")]
+    review = run([CODE], CONFIG, Scripted(correctness=[minor], tests=[PROBLEM], doubt=answers))
+    assert [(f.severity, f.reviewer) for f in review.findings] == [("medium", "tests")]
+
+
 def test_a_failed_reviewer_makes_the_review_incomplete() -> None:
     review = run([CODE], CONFIG, Scripted(security=DOWN))
     decision = decide(review, CONFIG)

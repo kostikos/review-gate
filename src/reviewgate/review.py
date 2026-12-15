@@ -152,17 +152,34 @@ def doubt(model: Model, diff: str, findings: list[Finding], review: Review) -> N
     )
     question = f"{fenced('diff', diff)}\n\n{fenced('findings', numbered)}"
     answers = {v.number: v for v in model.ask(SECOND_OPINION, question, Verdicts).verdicts}
+    kept: dict[int, Finding] = {}  # by number; a group of duplicates is kept under the number of its first finding
     for number, finding in enumerate(findings, 1):
         answer = answers.get(number)
         if answer is None:
-            review.findings.append(finding)
+            kept[number] = finding
         elif answer.verdict == "refuted":
             review.refuted.append((finding, answer.reason))
         elif answer.verdict == "duplicate" and _counts(answers.get(answer.duplicate_of or 0), number):
-            review.refuted.append((finding, f"Same problem as: {findings[(answer.duplicate_of or 1) - 1].title}"))
+            original = answer.duplicate_of or 0
+            kept[original] = _merged(kept[original], finding, answer.severity, review)
         else:
             severity = _limited(finding.reviewer, answer.severity)
-            review.findings.append(finding.model_copy(update={"status": Status.CONFIRMED, "severity": severity}))
+            kept[number] = finding.model_copy(update={"status": Status.CONFIRMED, "severity": severity})
+    review.findings += kept.values()
+
+
+def _merged(kept: Finding, duplicate: Finding, severity: Severity, review: Review) -> Finding:
+    """One finding stays for a group of duplicates, and it is the most severe one.
+
+    Otherwise a critical finding that is called a duplicate of a low one would disappear, and with it the block.
+    """
+    severity = max(duplicate.severity, severity, key=RANK.__getitem__)
+    severity = _limited(duplicate.reviewer, severity)
+    if RANK[severity] <= RANK[kept.severity]:
+        review.refuted.append((duplicate, f"Same problem as: {kept.title}"))
+        return kept
+    review.refuted.append((kept, f"Same problem as: {duplicate.title}"))
+    return duplicate.model_copy(update={"status": Status.CONFIRMED, "severity": severity})
 
 
 def _counts(original: Verdict | None, number: int) -> bool:
