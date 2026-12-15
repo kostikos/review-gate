@@ -82,7 +82,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: kostikos/review-gate@v0.1.0
+      - uses: kostikos/review-gate@v0.2.1
         with:
           base: ${{ github.event.pull_request.base.sha }}
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -91,7 +91,7 @@ jobs:
 On your machine, with [uv](https://docs.astral.sh/uv/) and either an API key or Claude Code:
 
 ```bash
-uvx --from git+https://github.com/kostikos/review-gate@v0.1.0 review-gate check --base origin/main --backend claude-code
+uvx --from git+https://github.com/kostikos/review-gate@v0.2.1 review-gate check --base origin/main --backend claude-code
 ```
 
 Settings go into `.review-gate.toml` on the target branch. All are optional:
@@ -125,7 +125,7 @@ Results on 14 December 2026 through Claude Code, three runs per case:
 These are small, clear cases: a regression test, not a promise for real code. I also corrected the cases and the scoring after
 seeing earlier results, when the reviewers were right and I was not. The planted workflow mistake did no harm, because
 `actions/checkout@v7` refuses to check out the code of a fork by default, and the second opinion knew that. One "correct" change
-did not say which exceptions its client raises. And Haiku pointed at the read of a race where only the write counted as right. The
+did not say which exceptions its client raises. In the race case Haiku flagged the read; the scoring only accepted the write. The
 direct API is covered by tests with a fake network; these numbers do not come from it.
 
 ## How changes get into this repository
@@ -159,7 +159,7 @@ They ran on the author's machine, which is why their comments appear under the a
 
 ## Upgrading
 
-- **Next release:** a comment now names the reviewer of its finding as well as the line, so existing comments on open pull
+- **From 0.1 to 0.2:** a comment now names the reviewer of its finding as well as the line, so existing comments on open pull
   requests are posted once more after the upgrade. A file that is binary or too large to review blocks even with
   `on_incomplete = "warn"`; add expected ones, such as images, to `ignore`.
 
