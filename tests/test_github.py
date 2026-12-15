@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from reviewgate.config import Config
+from reviewgate.findings import Status
 from reviewgate.gate import decide
 from reviewgate.github import SUMMARY_MARK, PullRequest
 from reviewgate.review import Review
@@ -49,9 +50,9 @@ class GitHub:
         return httpx.Response(200, json=items[number - 1 : number], headers=more if number < len(items) else {})
 
 
-def publish(github: GitHub, *findings: Any) -> int:
+def publish(github: GitHub, *findings: Any, binary: tuple[str, ...] = ()) -> int:
     client = httpx.Client(base_url="https://api.example", transport=httpx.MockTransport(github))
-    review = Review(findings=list(findings))
+    review = Review(findings=list(findings), binary=list(binary))
     return PullRequest("me/shop", 7, client).publish(review, decide(review, Config()), HEAD)
 
 
@@ -129,3 +130,37 @@ def test_connect() -> None:
     pull = PullRequest.connect("me/shop", 7, "some-token", "reviews[bot]")
     assert pull.client.headers["authorization"] == "Bearer some-token"
     assert pull.app == "reviews[bot]"
+
+
+def test_no_line_comments_on_a_binary_file() -> None:
+    github = GitHub()
+    assert publish(github, finding(path="a.js"), finding(path="b.py"), binary=("a.js",)) == 1
+    assert [c["path"] for c in github.reviews[0]["comments"]] == ["b.py"]
+
+
+def test_findings_of_two_reviewers_on_one_line_are_both_commented() -> None:
+    github = GitHub()
+    publish(github, finding(title="Off by one"))
+    assert publish(github, finding(title="Off by one"), finding(title="Shell injection", reviewer="security")) == 1
+    assert "Shell injection" in github.comments[-1]["body"]
+
+
+def test_two_findings_of_one_reviewer_on_one_line_share_a_comment() -> None:
+    github = GitHub()
+    assert publish(github, finding(title="Off by one"), finding(title="Leaks a file")) == 1
+    [comment] = github.comments
+    assert "Off by one" in comment["body"]
+    assert "Leaks a file" in comment["body"]
+
+
+def test_a_rewording_of_the_model_repeats_no_comment() -> None:
+    github = GitHub()
+    publish(github, finding(title="It breaks"))
+    assert publish(github, finding(title="It crashes")) == 0
+
+
+def test_two_credentials_on_one_line_are_both_commented() -> None:
+    github = GitHub()
+    certain = {"reviewer": "secrets", "status": Status.CERTAIN}
+    publish(github, finding(title="credential (GitHub token)", **certain))
+    assert publish(github, finding(title="credential (Stripe key)", **certain)) == 1

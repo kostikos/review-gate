@@ -61,6 +61,9 @@ def summary(review: Review, decision: Decision) -> str:
         parts.append("No findings.")
     if review.problems:
         parts.append("**Not reviewed:**\n" + "\n".join(f"- {plain(problem)}" for problem in review.problems))
+    if review.ignored:
+        paths = "\n".join(f"- {code(path)}" for path in review.ignored)
+        parts.append(f"**Only searched for credentials, as the settings say:**\n{paths}")
     if review.misplaced:
         titles = "\n".join(f"- {plain(title, 200)}" for title in review.misplaced)
         parts.append(f"**Ignored, because the quoted line is not part of the change:**\n{titles}")

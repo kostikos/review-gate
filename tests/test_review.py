@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -73,6 +74,37 @@ def test_a_problem_cannot_vanish_as_a_duplicate_of_nothing(answers: list[Any]) -
     assert len(run([CODE], CONFIG, model).findings) >= 1
 
 
+SHELL = file("app.py", "x = a[0]", "os.system(cmd)")
+
+
+@pytest.mark.parametrize("severity", ["low", "critical"])
+def test_a_duplicate_never_lowers_the_severity(severity: str) -> None:
+    minor = reported("x = a[0]", severity="low", line=1, title="Index")
+    serious = reported("os.system(cmd)", severity="critical", line=2, title="Shell injection")
+    answers = [verdict(1, severity="low"), verdict(2, "duplicate", duplicate_of=1, severity=severity)]
+    review = run([SHELL], CONFIG, Scripted(correctness=[minor], security=[serious], doubt=answers))
+    assert [(f.severity, f.title, f.status) for f in review.findings] == [
+        ("critical", "Shell injection", Status.CONFIRMED)
+    ]
+    assert [f.title for f, _ in review.refuted] == ["Index"]
+    assert decide(review, CONFIG).outcome == Outcome.BLOCKED
+
+
+def test_a_less_severe_duplicate_joins_the_earlier_finding() -> None:
+    minor = PROBLEM.model_copy(update={"severity": "low", "title": "Also"})
+    answers = [verdict(1, severity="high"), verdict(2, "duplicate", duplicate_of=1, severity="low")]
+    review = run([CODE], CONFIG, Scripted(correctness=[PROBLEM], security=[minor], doubt=answers))
+    assert [(f.severity, f.title) for f in review.findings] == [("high", "It breaks")]
+    assert review.refuted[0][1] == "Same problem as: It breaks"
+
+
+def test_a_duplicate_from_the_tests_reviewer_stays_at_medium() -> None:
+    minor = PROBLEM.model_copy(update={"severity": "low"})
+    answers = [verdict(1, severity="low"), verdict(2, "duplicate", duplicate_of=1, severity="critical")]
+    review = run([CODE], CONFIG, Scripted(correctness=[minor], tests=[PROBLEM], doubt=answers))
+    assert [(f.severity, f.reviewer) for f in review.findings] == [("medium", "tests")]
+
+
 def test_a_failed_reviewer_makes_the_review_incomplete() -> None:
     review = run([CODE], CONFIG, Scripted(security=DOWN))
     decision = decide(review, CONFIG)
@@ -143,9 +175,25 @@ def test_missing_tests_never_block(answer: list[Any] | Exception) -> None:
 
 def test_large_changes_are_split_and_never_silently_shortened() -> None:
     files = [file(f"{n}.py", "x" * 600) for n in range(5)] + [file("huge.py", "x" * 2000)]
-    portions, problems = batches(files, Config(max_batch_chars=1300, max_batches=2))
+    portions, problems, left_out = batches(files, Config(max_batch_chars=1300, max_batches=2))
     assert [[f.path for f in portion] for portion in portions] == [["0.py", "1.py"], ["2.py", "3.py"]]
-    assert problems == ["huge.py is too large to review", "The change is too large: 1 files were not reviewed"]
+    assert problems == ["huge.py is too large to review", "The change is too large: 1 files were not reviewed: 4.py"]
+    assert left_out == ["huge.py", "4.py"]
+
+
+@pytest.mark.parametrize("model", [Scripted(), None])
+def test_even_warn_does_not_let_a_file_through_that_was_too_large(model: Scripted | None) -> None:
+    warn = Config(on_incomplete="warn", max_batch_chars=1000)
+    review = run([CODE, file("huge.py", "x" * 2000)], warn, model)
+    assert review.oversized == ["huge.py"]
+    assert decide(review, warn).may_merge is False
+
+
+def test_a_large_ignored_file_is_no_problem() -> None:
+    warn = Config(on_incomplete="warn", max_batch_chars=1000, ignore=["*.lock"])
+    review = run([CODE, replace(file("uv.lock", "x" * 2000), ignored=True)], warn, Scripted())
+    assert (review.problems, review.oversized) == ([], [])
+    assert decide(review, warn).may_merge
 
 
 def test_every_portion_is_reviewed() -> None:
@@ -181,5 +229,35 @@ def test_the_limit_for_blocking(severity: str, outcome: str) -> None:
 def test_a_binary_file_makes_the_review_incomplete() -> None:
     model = Scripted()
     review = run([FileDiff("logo.png", (), binary=True)], CONFIG, model)
-    assert review.problems == ["logo.png is binary"]
+    assert review.problems == ["logo.png is binary: only searched for credentials"]
     assert model.questions == {}
+
+
+def test_even_warn_does_not_let_an_unread_binary_file_through() -> None:
+    warn = Config(on_incomplete="warn")
+    decision = decide(run([FileDiff("logo.png", (), binary=True)], warn, None), warn)
+    assert (decision.outcome, decision.may_merge) == (Outcome.INCOMPLETE, False)
+
+
+def test_an_ignored_binary_file_is_no_problem() -> None:
+    config = Config(ignore=["*.png"])
+    review = run([FileDiff("logo.png", (), binary=True, ignored=True)], config, Scripted())
+    assert (review.problems, review.ignored, review.binary) == ([], ["logo.png"], ["logo.png"])
+    assert decide(review, config).outcome == Outcome.PASSED
+
+
+def test_a_credential_in_a_binary_file_is_found() -> None:
+    hidden = replace(file("a.js", "// x", f"const t = '{FAKE_TOKEN}';"), binary=True)
+    model = Scripted()
+    decision = decide(run([hidden], Config(on_incomplete="warn"), model), Config(on_incomplete="warn"))
+    assert [(f.path, f.line, f.reviewer) for f in decision.blocking] == [("a.js", 2, "secrets")]
+    assert model.questions == {}
+
+
+def test_ignored_files_are_searched_for_credentials_but_not_reviewed() -> None:
+    lock = replace(file("deps/creds.lock", f"token = {FAKE_TOKEN}"), ignored=True)
+    model = Scripted()
+    review = run([lock, CODE], CONFIG, model)
+    assert [(f.path, f.reviewer) for f in review.findings] == [("deps/creds.lock", "secrets")]
+    assert review.ignored == ["deps/creds.lock"]
+    assert all("creds.lock" not in question for questions in model.questions.values() for question in questions)

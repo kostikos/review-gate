@@ -33,5 +33,7 @@ def decide(review: Review, config: Config) -> Decision:
     if blocking:
         return Decision(Outcome.BLOCKED, False, blocking)
     if review.problems:
-        return Decision(Outcome.INCOMPLETE, config.on_incomplete == "warn", [])
+        # "warn" is for reviewers that could not run. A file that is binary or too large for them is a property of the
+        # change, not of the setup, so a person has to look at it and, if it is fine, add it to `ignore`.
+        return Decision(Outcome.INCOMPLETE, config.on_incomplete == "warn" and not review.unread, [])
     return Decision(Outcome.PASSED, True, [])
