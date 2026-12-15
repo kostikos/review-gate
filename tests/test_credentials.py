@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from reviewgate.credentials import GENERIC, PATTERNS, redact, scan
+from reviewgate.config import Config
+from reviewgate.credentials import GUESSES, PATTERNS, redact, scan
 from reviewgate.diff import parse
 from reviewgate.findings import Status
+from reviewgate.gate import decide
+from reviewgate.review import Review
 from tests.conftest import FAKE_TOKEN, KEY_BEGIN, KEY_END, file
 
 EXAMPLES = {
@@ -19,18 +22,25 @@ EXAMPLES = {
     "Slack token": "xo" + "xb-" + "123456789012-abcdef",
     "password in a URL": "postgresql://app:" + "Tr0ub4dor3" + "@db.example.com/app",
     "secret in an assignment": "DB_PASS" + 'WORD = "' + "Tr0ub4dor&3xyz" + '"',
-    "secret in an environment file": "export API_TO" + "KEN=" + "a1b2c3d4e5f6",
+    "JSON Web Token": "eyJ"
+    + "hbGciOiJIUzI1NiJ9"
+    + ".eyJ"
+    + "zdWIiOiIxMjM0NTY3ODkwIn0"
+    + ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+    "secret in a setting": "export API_TO" + "KEN=" + "a1b2c3d4e5f6",
+    "password in a connection string": "Server=db;Database=shop;User Id=app;Pass" + "word=Kx7#mQ2v;",
+    "bearer token": "Authorization: Bearer " + "q8Zr2LkP0vXa9mN3cT7yB1wE",
 }
 
 
 def test_every_pattern_has_an_example() -> None:
-    assert EXAMPLES.keys() == PATTERNS.keys()
+    assert EXAMPLES.keys() == PATTERNS.keys() | GUESSES.keys()
 
 
 @pytest.mark.parametrize("kind", EXAMPLES)
 def test_credentials_are_found_and_removed(kind: str) -> None:
     secret = EXAMPLES[kind]
-    line = secret if kind in GENERIC else f'VALUE = "{secret}"'
+    line = secret if kind in GUESSES else f'VALUE = "{secret}"'
     [finding], [clean] = scan([file("config.py", "import os", line)])
     assert (finding.line, finding.severity, finding.status) == (2, "critical", Status.CERTAIN)
     assert kind in finding.title
@@ -53,6 +63,69 @@ def test_only_the_value_of_an_assignment_is_removed(text: str, secret: str) -> N
     [finding], [clean] = scan([file("settings.py", text)])
     assert secret not in clean.render() + finding.quote
     assert text.split(secret)[0] in clean.render()
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ("config.yml", "  pass" + "word: Kx7mQ2vLp9"),
+        (".env", "db_pass" + "=Kx7mQ2vLp9"),
+        ("deploy/app.env", "DB_PASS" + "=Kx7mQ2vLp9"),
+        ("settings.ini", "pwd" + " = Kx7mQ2vLp9"),
+        ("app.py", "DB_PASS" + ' = "Kx7mQ2vLp9"'),
+        ("app.cs", 'var c = "Server=db;Pass' + 'word=Kx7#mQ2v";'),
+    ],
+)
+def test_more_ways_to_write_a_secret(path: str, text: str) -> None:
+    [finding], [clean] = scan([file(path, text)])
+    assert (finding.severity, finding.status) == ("critical", Status.CERTAIN)
+    assert "Kx7" not in clean.render()
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ("tests/test_auth.py", "expected_" + 'token = "abc123' + 'def456"'),
+        ("client.py", "next_" + 'token = "page-' + '0000002"'),
+        ("client.py", "page" + 'Token = "Zx81k' + 'Q2pLm"'),
+        ("settings.py", "secret" + '_key = "test-secret-key-123"'),
+        ("config.yml", "api" + '_key: "sk_' + "test_" + "Ab3d" * 6 + '"'),
+        ("config.yml", 'stripe_key: "pk_' + "live_" + "Ab3d" * 6 + '"'),
+        ("app.py", "pass" + 'word = "aaaa1111"'),
+        ("app.py", "TOKEN" + ' = "1234567890"'),
+        ("app.py", "token" + " = make_token1"),
+        ("app.py", "pass" + "word = self.password1"),
+        ("app.php", "$pwd" + " = getenv('DB_PWD');"),
+        ("feeds.yml", "  token: " + "3f2b8c1e-9a4d-4e6f-b7a2-5c8d9e0f1a2b"),
+        ("app.py", "compass" + ' = "N12E45W90"'),
+        ("README.md", "Authorization: Bearer <your-token>"),
+        ("README.md", "Authorization: Bearer ${GITHUB_TOKEN}"),
+        ("docs/api.md", "pass" + "word=secret"),
+    ],
+)
+def test_values_that_are_no_secret(path: str, text: str) -> None:
+    assert scan([file(path, text)])[0] == []
+    assert redact(text, path) == text
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "severity"),
+    [
+        ("tests/test_login.py", "pass" + 'word = "Kx7mQ2vLp9"', "medium"),
+        ("app/fixtures/users.json", '"api_key": "' + "9f8e7d6c5b4a3210" + '"', "medium"),
+        ("app.py", "pass" + 'word = "Kx7mQ2vLp9"  # review-gate: allow', "low"),
+    ],
+)
+def test_a_guess_in_test_code_or_with_a_comment_does_not_block(path: str, text: str, severity: str) -> None:
+    [finding], [clean] = scan([file(path, text)])
+    assert (finding.severity, finding.status) == (severity, Status.PROBABLE)
+    assert decide(Review(findings=[finding]), Config()).may_merge
+    assert "Kx7mQ2vLp9" not in clean.render() + finding.quote
+
+
+def test_a_comment_cannot_allow_a_known_format() -> None:
+    [finding] = scan([file("tests/a.py", f"TOKEN = '{FAKE_TOKEN}'  # review-gate: allow")])[0]
+    assert (finding.severity, finding.status) == ("critical", Status.CERTAIN)
 
 
 def test_a_known_token_in_an_assignment_is_reported_once() -> None:
