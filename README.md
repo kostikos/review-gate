@@ -82,7 +82,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: kostikos/review-gate@v0.2.0
+      - uses: kostikos/review-gate@v0.2.1
         with:
           base: ${{ github.event.pull_request.base.sha }}
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -91,7 +91,7 @@ jobs:
 On your machine, with [uv](https://docs.astral.sh/uv/) and either an API key or Claude Code:
 
 ```bash
-uvx --from git+https://github.com/kostikos/review-gate@v0.2.0 review-gate check --base origin/main --backend claude-code
+uvx --from git+https://github.com/kostikos/review-gate@v0.2.1 review-gate check --base origin/main --backend claude-code
 ```
 
 Settings go into `.review-gate.toml` on the target branch. All are optional:
