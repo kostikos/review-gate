@@ -129,25 +129,51 @@ def test_choice_of_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(cli.make_model("claude-code", "m", "low"), ClaudeCode)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     assert isinstance(cli.make_model("auto", "m", "low"), ClaudeApi)
+    assert isinstance(cli.make_model("api", "m", "low"), ClaudeApi)
 
 
 def test_eval_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(cli, "make_model", lambda *_: Scripted())
-    assert start(monkeypatch, "eval", "--only", "clean-docs") == 0
+    assert start(monkeypatch, "eval", "--only", "clean-docs", "--repeat", "2") == 0
     assert start(monkeypatch, "eval", "--only", "sql-injection") == 1
     assert "mistakes found and blocked: 0/1" in capsys.readouterr().out
 
 
-def test_an_unknown_case_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "argv", ["review-gate", "eval", "--backend", "claude-code", "--only", "typo"])
-    with pytest.raises(SystemExit, match="no case 'typo'"):
-        cli.main()
+def test_an_unknown_case_is_an_error(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    assert start(monkeypatch, "eval", "--backend", "claude-code", "--only", "typo") == 2
+    assert "no case 'typo'" in capsys.readouterr().err
 
 
-def test_evals_need_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "argv", ["review-gate", "eval"])
-    with pytest.raises(SystemExit, match="set ANTHROPIC_API_KEY"):
-        cli.main()
+def test_evals_need_a_model(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    assert start(monkeypatch, "eval") == 2
+    assert "set ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("repeat", ["0", "-1"])
+def test_evals_run_at_least_once(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], repeat: str
+) -> None:
+    monkeypatch.setattr(cli, "make_model", lambda *_: Scripted())
+    assert start(monkeypatch, "eval", "--only", "clean-docs", "--repeat", repeat) == 2
+    assert "must be at least 1" in capsys.readouterr().err
+
+
+def test_the_api_without_a_key_fails(
+    monkeypatch: pytest.MonkeyPatch, change: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert start(monkeypatch, *change, "--backend", "api") == 2
+    assert "needs the environment variable ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
+def test_a_crash_is_a_failure_not_a_block(
+    monkeypatch: pytest.MonkeyPatch, change: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(*_: Any) -> None:
+        raise TypeError("Could not resolve authentication method")
+
+    monkeypatch.setattr(review, "run", broken)
+    assert start(monkeypatch, *change) == 2
+    assert "review-gate failed: TypeError: Could not resolve" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("quote", ["$available = (int) $read->fetchColumn();", "$write->execute("])
