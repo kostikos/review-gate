@@ -35,7 +35,7 @@ change could have made the reviewer read files of the machine it runs on
 | Three narrow reviewers instead of one for everything. | Each has one question. "Find everything" gives long lists of small things. |
 | A second call tries to refute each finding. | Wrong findings usually sound plausible. What was refuted stays readable in the summary. |
 | A finding must quote a line of the change. | The comment lands on the right line, and invented places are noticed. |
-| The gate is a pure function of the findings. | The models report findings and set their severity; code applies the rule "high blocks". A model that judges a real problem too mild can still let it through, but no text in the change can make the gate skip a finding. Credentials found by pattern block without a model. |
+| The gate is a pure function of the findings. | The models report findings and set their severity; code applies the rule "high blocks". Text in the change can still talk a model into refuting a real finding or calling it minor, and then the gate lets it through. What the gate decides without a model: credentials in a known format, and files that no reviewer could read. |
 | Duplicates keep the highest severity. | The second opinion may merge findings that describe one problem, but the group keeps its most severe member. |
 | A failed or missing reviewer means "incomplete", never "passed". | Silence must not look like approval. The second opinion works the same way: no answer does not refute. |
 | It only comments and never approves. | Approval belongs to a person. |
@@ -44,16 +44,22 @@ change could have made the reviewer read files of the machine it runs on
 
 Anybody can open a pull request, so everything in it is untrusted:
 
-- Credentials are found by pattern and removed before a model sees the text. Recognised are private keys, AWS access keys,
-  GitHub, GitLab, Slack and Anthropic tokens, OpenAI keys, Stripe live keys, Google API keys, passwords in URLs, and values
-  with a digit that are assigned to names such as `DB_PASSWORD`, `client_secret` or `API_KEY`, in code or a `.env` file.
-  Other formats reach the model as they are.
+- Credentials are found by pattern and removed before a model sees the text.
+  - Known formats, which always block: private keys, AWS access keys, GitHub, GitLab, Slack and Anthropic tokens, OpenAI
+    keys, Stripe live keys, Google API keys, JSON Web Tokens, and passwords in URLs.
+  - Guesses: a value with a digit that looks random, assigned to a name such as `DB_PASSWORD`, `DB_PASS`, `pwd`,
+    `client_secret` or `API_KEY`, in code, `.env`, YAML or INI files; a `Password=` in a connection string; a bearer
+    token. Placeholders, test keys, numbers, UUIDs and names such as `expected_token` or `next_token` do not count. In test
+    code a guess is a medium finding, and a line with the comment `review-gate: allow` makes it a low one; neither blocks.
+  - Not found: other formats, a secret split over several strings or lines, encoded ones (base64, hex), and values that
+    look like words. They reach the model as they are.
 - Every changed file is searched for credentials, also the files in `ignore`, which only skip the AI reviewers and are named
   in the summary.
 - Settings and git attributes come from the target branch, so a change cannot loosen the rules or declare its own code
   binary in `.gitattributes`. A file that git still sees as binary, for example because of one NUL byte, is searched for
-  credentials in the text that its bytes contain, but no reviewer reads it. It blocks the merge, even with
-  `on_incomplete = "warn"`, until a person has looked at it and added it to `ignore` on the target branch.
+  credentials in the text that its bytes contain, but no reviewer reads it. Such a file, and one that is too large for the
+  reviewers, blocks the merge, even with `on_incomplete = "warn"`, until a person has looked at it and added it to `ignore`
+  on the target branch.
 - In the workflow, the reviewer itself is checked out from the target branch too.
 - The diff stands between tags with a random name. The reviewers have no tools, so an instruction in the code can at most
   spoil an answer, and the evals contain such a case.
@@ -147,10 +153,15 @@ They ran on the author's machine, which is why their comments appear under the a
 - The reviewers see the diff with 20 lines around each change, not the whole repository. They miss what only the rest of the code shows.
 - The same change can give slightly different findings in two runs. The gate makes the decision strict, not the model repeatable.
 - A change is reviewed file by file without following renames, so a moved file counts as new.
-- A credential in a format that the list above does not name is not found, and goes to the model.
 - A finding is commented on once per line and reviewer. If the same reviewer finds a second problem on a line that already
   has its comment after a later push, that problem is only in the summary.
 - Each portion costs three calls, and a fourth if there are findings.
+
+## Upgrading
+
+- **Next release:** a comment now names the reviewer of its finding as well as the line, so existing comments on open pull
+  requests are posted once more after the upgrade. A file that is binary or too large to review blocks even with
+  `on_incomplete = "warn"`; add expected ones, such as images, to `ignore`.
 
 ## Layout
 
