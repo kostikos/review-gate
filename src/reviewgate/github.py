@@ -40,7 +40,8 @@ class PullRequest:
             if old["user"]["login"] == me
             for mark in FINDING_MARK.findall(old["body"])
         }
-        new = {f.fingerprint: f for f in review.findings if f.fingerprint not in known}
+        # GitHub takes no comments on the lines of a binary file. Such a finding is in the summary.
+        new = {f.fingerprint: f for f in review.findings if f.fingerprint not in known and f.path not in review.binary}
         if new:
             comments = [
                 {

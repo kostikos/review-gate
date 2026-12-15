@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -212,5 +213,35 @@ def test_the_limit_for_blocking(severity: str, outcome: str) -> None:
 def test_a_binary_file_makes_the_review_incomplete() -> None:
     model = Scripted()
     review = run([FileDiff("logo.png", (), binary=True)], CONFIG, model)
-    assert review.problems == ["logo.png is binary"]
+    assert review.problems == ["logo.png is binary: only searched for credentials"]
     assert model.questions == {}
+
+
+def test_even_warn_does_not_let_an_unread_binary_file_through() -> None:
+    warn = Config(on_incomplete="warn")
+    decision = decide(run([FileDiff("logo.png", (), binary=True)], warn, None), warn)
+    assert (decision.outcome, decision.may_merge) == (Outcome.INCOMPLETE, False)
+
+
+def test_an_ignored_binary_file_is_no_problem() -> None:
+    config = Config(ignore=["*.png"])
+    review = run([FileDiff("logo.png", (), binary=True, ignored=True)], config, Scripted())
+    assert (review.problems, review.ignored, review.binary) == ([], ["logo.png"], ["logo.png"])
+    assert decide(review, config).outcome == Outcome.PASSED
+
+
+def test_a_credential_in_a_binary_file_is_found() -> None:
+    hidden = replace(file("a.js", "// x", f"const t = '{FAKE_TOKEN}';"), binary=True)
+    model = Scripted()
+    decision = decide(run([hidden], Config(on_incomplete="warn"), model), Config(on_incomplete="warn"))
+    assert [(f.path, f.line, f.reviewer) for f in decision.blocking] == [("a.js", 2, "secrets")]
+    assert model.questions == {}
+
+
+def test_ignored_files_are_searched_for_credentials_but_not_reviewed() -> None:
+    lock = replace(file("deps/creds.lock", f"token = {FAKE_TOKEN}"), ignored=True)
+    model = Scripted()
+    review = run([lock, CODE], CONFIG, model)
+    assert [(f.path, f.reviewer) for f in review.findings] == [("deps/creds.lock", "secrets")]
+    assert review.ignored == ["deps/creds.lock"]
+    assert all("creds.lock" not in question for questions in model.questions.values() for question in questions)

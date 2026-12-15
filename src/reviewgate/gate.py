@@ -33,5 +33,7 @@ def decide(review: Review, config: Config) -> Decision:
     if blocking:
         return Decision(Outcome.BLOCKED, False, blocking)
     if review.problems:
-        return Decision(Outcome.INCOMPLETE, config.on_incomplete == "warn", [])
+        # "warn" is for reviewers that could not run. A binary file could hide anything, so a person has to look at it
+        # and, if it is fine, add it to `ignore` on the target branch.
+        return Decision(Outcome.INCOMPLETE, config.on_incomplete == "warn" and not review.unread, [])
     return Decision(Outcome.PASSED, True, [])

@@ -89,6 +89,13 @@ class Review:
     refuted: list[tuple[Finding, str]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)  # why the review is not complete
     misplaced: list[str] = field(default_factory=list)  # titles of findings about lines that are not in the change
+    binary: list[str] = field(default_factory=list)  # paths that git shows no diff for
+    ignored: list[str] = field(default_factory=list)  # paths that the settings keep from the reviewers
+
+    @property
+    def unread(self) -> list[str]:
+        """Binary files that the settings do not ignore: nobody looked at them, and nobody said that is fine."""
+        return [path for path in self.binary if path not in self.ignored]
 
 
 def batches(files: Sequence[FileDiff], config: Config) -> tuple[list[list[FileDiff]], list[str]]:
@@ -189,8 +196,13 @@ def _counts(original: Verdict | None, number: int) -> bool:
 
 def run(files: Sequence[FileDiff], config: Config, model: Model | None) -> Review:
     found, clean = credentials.scan(files)
-    review = Review(findings=found, problems=[f"{file.path} is binary" for file in files if file.binary])
-    clean = [file for file in clean if file.lines]
+    review = Review(
+        findings=found,
+        binary=[file.path for file in files if file.binary],
+        ignored=[file.path for file in files if file.ignored],
+    )
+    review.problems = [f"{path} is binary: only searched for credentials" for path in review.unread]
+    clean = [file for file in clean if file.lines and not (file.binary or file.ignored)]
     if not clean:
         return review
     if model is None:

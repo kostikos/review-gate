@@ -3,4 +3,5 @@ model = "claude-sonnet-5-5"
 block_at = "high"
 ignore = ["uv.lock"]
 # This repository has no API key in its CI. The reviewers then run on the machine of the author, see CONTRIBUTING.md.
+# "warn" only covers that: a credential still blocks, and so does a binary file that is not in `ignore`.
 on_incomplete = "warn"

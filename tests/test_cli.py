@@ -63,6 +63,22 @@ def test_a_change_cannot_switch_the_review_off(
     assert start(monkeypatch, *change, "--backend", "none") == 1
 
 
+def test_a_token_in_an_ignored_file_blocks(
+    monkeypatch: pytest.MonkeyPatch, repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = repository.commit({".review-gate.toml": 'ignore = ["*.lock"]\non_incomplete = "warn"\n'})
+    repository.commit({"deps/creds.lock": f"token = {FAKE_TOKEN}\n"})
+    assert start(monkeypatch, "check", "--repo", str(repository.path), "--base", base, "--backend", "none") == 1
+    assert "`deps/creds.lock`" in capsys.readouterr().out
+
+
+def test_a_nul_byte_does_not_hide_a_token(
+    monkeypatch: pytest.MonkeyPatch, change: list[str], repository: Repository
+) -> None:
+    repository.commit({"a.js": f"// \0\nconst t = '{FAKE_TOKEN}';\n".encode()})
+    assert start(monkeypatch, *change, "--backend", "none") == 1
+
+
 def test_output_for_github_actions(
     monkeypatch: pytest.MonkeyPatch, change: list[str], capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:

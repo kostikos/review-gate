@@ -49,9 +49,9 @@ class GitHub:
         return httpx.Response(200, json=items[number - 1 : number], headers=more if number < len(items) else {})
 
 
-def publish(github: GitHub, *findings: Any) -> int:
+def publish(github: GitHub, *findings: Any, binary: tuple[str, ...] = ()) -> int:
     client = httpx.Client(base_url="https://api.example", transport=httpx.MockTransport(github))
-    review = Review(findings=list(findings))
+    review = Review(findings=list(findings), binary=list(binary))
     return PullRequest("me/shop", 7, client).publish(review, decide(review, Config()), HEAD)
 
 
@@ -129,3 +129,9 @@ def test_connect() -> None:
     pull = PullRequest.connect("me/shop", 7, "some-token", "reviews[bot]")
     assert pull.client.headers["authorization"] == "Bearer some-token"
     assert pull.app == "reviews[bot]"
+
+
+def test_no_line_comments_on_a_binary_file() -> None:
+    github = GitHub()
+    assert publish(github, finding(path="a.js"), finding(path="b.py"), binary=("a.js",)) == 1
+    assert [c["path"] for c in github.reviews[0]["comments"]] == ["b.py"]

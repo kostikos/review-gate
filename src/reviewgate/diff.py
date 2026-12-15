@@ -30,7 +30,8 @@ class Line:
 class FileDiff:
     path: str
     lines: tuple[Line, ...]
-    binary: bool = False  # git does not show the new content, so nobody can review it here
+    binary: bool = False  # git shows no diff; `lines` then hold the readable text of the new content, all as added
+    ignored: bool = False  # matched by `ignore` in the settings: searched for credentials, but not reviewed
 
     @property
     def added(self) -> list[Line]:
@@ -101,8 +102,8 @@ def parse(path: str, patch: str) -> FileDiff:
 
 def changes(repo: Path, base: str, head: str, ignore: Sequence[str] = ()) -> list[FileDiff]:
     """What `head` changed since it left `base`, without deleted files."""
-    target = resolve(repo, base)
-    span = f"{target}...{resolve(repo, head)}"
+    target, new = resolve(repo, base), resolve(repo, head)
+    span = f"{target}...{new}"
     common = [
         # Attributes of the base: a change could otherwise call its own code binary and so hide it.
         f"--attr-source={target}",
@@ -116,12 +117,25 @@ def changes(repo: Path, base: str, head: str, ignore: Sequence[str] = ()) -> lis
     ]
     # A name does not have to be valid UTF-8. It has to survive the way back to git, or the file would be missing.
     names = git(repo, *common, "--name-only", "-z", span, errors="surrogateescape").split("\0")
-    files = [
-        parse(_readable(name), git(repo, *common, f"-U{CONTEXT_LINES}", span, "--", f":(literal){name}"))
-        for name in names
-        if name and not any(fnmatchcase(name, pattern) for pattern in ignore)
-    ]
+    files = []
+    for name in filter(None, names):
+        file = parse(_readable(name), git(repo, *common, f"-U{CONTEXT_LINES}", span, "--", f":(literal){name}"))
+        # Ignored files are still searched for credentials: `ignore` saves the reviewers' time, not a secret.
+        file = replace(file, ignored=any(fnmatchcase(name, pattern) for pattern in ignore))
+        files.append(_readable_content(repo, new, name, file) if file.binary else file)
     return [file for file in files if file.lines or file.binary]
+
+
+def _readable_content(repo: Path, commit: str, name: str, file: FileDiff) -> FileDiff:
+    """The text that can be read from a binary file, as added lines.
+
+    Git calls a file binary as soon as it contains a NUL byte, so a source file could hide a credential that way.
+    This text is searched for credentials like any other change, though no reviewer sees it.
+    """
+    text = git(repo, "cat-file", "blob", f"{commit}:{name}", errors="ignore").replace("\0", "")
+    return replace(
+        file, lines=tuple(Line("+", number, line) for number, line in enumerate(text.removesuffix("\n").split("\n"), 1))
+    )
 
 
 def _readable(name: str) -> str:
