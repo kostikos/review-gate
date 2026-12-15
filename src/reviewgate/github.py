@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from reviewgate.findings import Finding
 from reviewgate.gate import Decision
 from reviewgate.report import comment, summary
 from reviewgate.review import Review
@@ -41,16 +42,20 @@ class PullRequest:
             for mark in FINDING_MARK.findall(old["body"])
         }
         # GitHub takes no comments on the lines of a binary file. Such a finding is in the summary.
-        new = {f.fingerprint: f for f in review.findings if f.fingerprint not in known and f.path not in review.binary}
+        new: dict[str, list[Finding]] = {}
+        for f in review.findings:
+            if f.fingerprint not in known and f.path not in review.binary:
+                new.setdefault(f.fingerprint, []).append(f)
         if new:
             comments = [
                 {
-                    "path": f.path,
-                    "line": f.line,
+                    "path": group[0].path,
+                    "line": group[0].line,
                     "side": "RIGHT",
-                    "body": f"{comment(f)}\n\n<!-- review-gate:{mark} -->",
+                    # One reviewer can find two problems on a line. Both go into the comment, none is dropped.
+                    "body": "\n\n---\n\n".join(map(comment, group)) + f"\n\n<!-- review-gate:{mark} -->",
                 }
-                for mark, f in new.items()
+                for mark, group in new.items()
             ]
             # Always a comment, never an approval: approving stays with people.
             body = {"commit_id": head, "event": "COMMENT", "comments": comments}
