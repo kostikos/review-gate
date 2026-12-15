@@ -1,6 +1,6 @@
 [project]
 name = "review-gate"
-version = "0.1.0"
+version = "0.2.0"
 description = "Pull request reviewers for GitHub Actions: narrow AI reviewers, a second opinion on every finding, and a merge gate made of plain rules"
 readme = "README.md"
 license = "MIT"

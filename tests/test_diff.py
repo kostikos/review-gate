@@ -81,7 +81,12 @@ def test_a_submodule_cannot_be_hidden(repository: Repository) -> None:
 def test_what_is_left_out(repository: Repository) -> None:
     base = repository.commit({"gone.py": "x\n", "a.py": "a\n"})
     repository.commit({"gone.py": None, "empty.py": "", "uv.lock": "x\n", "docs/a.lock": "x\n", "a.py": "b\n"})
-    assert [file.path for file in changes(repository.path, base, "HEAD", ["*.lock"])] == ["a.py"]
+    files = changes(repository.path, base, "HEAD", ["*.lock"])
+    assert sorted((file.path, file.ignored) for file in files) == [
+        ("a.py", False),
+        ("docs/a.lock", True),
+        ("uv.lock", True),
+    ]
 
 
 def test_a_change_cannot_hide_its_code_as_binary(repository: Repository) -> None:
@@ -91,11 +96,12 @@ def test_a_change_cannot_hide_its_code_as_binary(repository: Repository) -> None
     assert [line.text for line in files["a.py"].added] == ["evil()"]
 
 
-def test_binary_files_are_named(repository: Repository) -> None:
+def test_binary_files_are_named_with_their_readable_text(repository: Repository) -> None:
     base = repository.commit({"a.py": "a\n"})
-    repository.commit({"a.py": b"evil()\x00\n"})
+    repository.commit({"a.py": b"evil()\x00\n\xff\xfesecond\n"})
     [file] = changes(repository.path, base, "HEAD")
-    assert (file.path, file.binary, file.lines) == ("a.py", True, ())
+    assert (file.path, file.binary) == ("a.py", True)
+    assert [(line.kind, line.number, line.text) for line in file.lines] == [("+", 1, "evil()"), ("+", 2, "second")]
 
 
 def test_hunks_far_apart_keep_their_numbers(repository: Repository) -> None:

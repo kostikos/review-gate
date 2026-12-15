@@ -103,3 +103,8 @@ def test_log_commands_cannot_be_injected() -> None:
 def test_a_finding_keeps_its_identity_when_it_moves() -> None:
     assert finding(line=1).fingerprint == finding(line=40, title="Other words", quote="x  =  items[0]").fingerprint
     assert finding().fingerprint != finding(path="b.py").fingerprint
+
+
+def test_ignored_files_are_named() -> None:
+    review = Review(ignored=["uv.lock"])
+    assert "searched for credentials, as the settings say:**\n- `uv.lock`" in summary(review, decide(review, CONFIG))
